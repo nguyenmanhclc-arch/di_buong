@@ -42,6 +42,7 @@
     selectedRoom: "all",
     chartDays: 7,
     dashInOutDate: S.formatDateISO(new Date()),
+    dashInOutTab: "all",
     roundsDate: S.formatDateISO(new Date()),
     roundsHisFilter: "all",
     handoverDate: S.formatDateISO(new Date()),
@@ -237,6 +238,26 @@
     return /^g(\.|iường)/i.test(raw) ? raw : `Giường ${raw}`;
   }
 
+  function formatBedNumber(bedStr) {
+    const raw = String(bedStr || "").trim();
+    if (!raw) return "";
+    return raw.replace(/^(giường|giuong|g\.?)\s*/i, "").trim() || raw;
+  }
+
+  function formatRoomBedCompact(pt) {
+    if (!pt) return "";
+    const parts = [];
+    if (pt.room && pt.room.trim()) {
+      const r = pt.room.trim().replace(/^(phòng|p\.?)\s*/i, "").trim();
+      parts.push(r ? `P.${r}` : pt.room.trim());
+    }
+    if (pt.bed && pt.bed.trim()) {
+      const b = formatBedNumber(pt.bed);
+      if (b) parts.push(`G${b}`);
+    }
+    return parts.length > 0 ? parts.join(" · ") : pt.code || "";
+  }
+
   function severityBadgeHtml(evalRes) {
     if (!evalRes) return `<span class="badge badge-neutral">Chưa đo</span>`;
     const cls =
@@ -309,8 +330,8 @@
     if (!isoDate) return "";
     const diff = S.diffDaysISO(isoDate, todayIso || S.formatDateISO(new Date()));
     if (diff < 0) return "Chưa đến";
-    if (diff === 0) return "Hôm nay (N1)";
-    return `${diff} ngày`;
+    if (diff === 0) return "N1";
+    return `${diff}N`;
   }
 
   function patientStayBadgeHtml(pt, todayIso) {
@@ -352,6 +373,30 @@
     return Boolean((evalV && evalV.isAbnormal) || (evalG && evalG.isAbnormal));
   }
 
+  function formatRealtimeClockVN(d) {
+    const now = d || new Date();
+    const weekdays = ["Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"];
+    const wd = weekdays[now.getDay()];
+    const dd = String(now.getDate()).padStart(2, "0");
+    const mm = String(now.getMonth() + 1).padStart(2, "0");
+    const yyyy = now.getFullYear();
+    const hh = String(now.getHours()).padStart(2, "0");
+    const mi = String(now.getMinutes()).padStart(2, "0");
+    const ss = String(now.getSeconds()).padStart(2, "0");
+    return `${wd}, ${dd}/${mm}/${yyyy} · ${hh}:${mi}:${ss}`;
+  }
+
+  let liveClockTimer = null;
+  function updateDashboardLiveClock() {
+    if (state.currentView !== "dashboard") return;
+    const subEl = $("pageSubtitle");
+    if (subEl) {
+      subEl.textContent = formatRealtimeClockVN(new Date());
+      subEl.classList.remove("hidden");
+      subEl.classList.add("live-clock");
+    }
+  }
+
   // Navigation
   function switchView(viewName, patientId) {
     state.currentView = viewName;
@@ -367,20 +412,24 @@
     });
 
     const titles = {
-      dashboard: ["Tổng quan hôm nay", `Ngày ${S.formatDateVN(S.formatDateISO(new Date()))} — Huyết áp, nhịp tim, đường huyết, thuốc & nhắc dinh dưỡng`],
-      patients: ["Danh sách bệnh nhân", "Quản lý hồ sơ điều trị, sinh hiệu, đường huyết, dinh dưỡng và đơn thuốc hiện tại"],
-      "patient-detail": ["Hồ sơ theo dõi điều trị", "Biểu đồ xu hướng, lịch sử y lệnh đi buồng, đánh giá dinh dưỡng và đơn thuốc tổng hợp"],
-      rounds: ["Sổ Đi buồng & Y lệnh", "Xem lại & trích xuất toàn bộ y lệnh đi buồng để thao tác nhập vào phần mềm bệnh viện (HIS)"],
-      handover: ["Công việc & Bàn giao ngày", "Tổng hợp thuốc thêm/thu hồi, đường huyết, nhắc dinh dưỡng, sinh hiệu và in phiếu PDF"],
-      scores: ["Thang điểm lâm sàng", "PADUA, IMPROVE, Morse trượt ngã, Gút, Viêm khớp dạng thấp, CHA₂DS₂-VASc, HAS-BLED, CURB-65, qSOFA, eGFR & BMI"],
+      dashboard: ["Tổng quan hôm nay", formatRealtimeClockVN(new Date())],
+      patients: ["Danh sách bệnh nhân", ""],
+      "patient-detail": ["Hồ sơ theo dõi điều trị", ""],
+      rounds: ["Sổ Đi buồng và Y lệnh", ""],
+      handover: ["Công việc và Bàn giao ngày", ""],
+      scores: ["Thang điểm lâm sàng", ""],
       reports: ["Xuất báo cáo & Sao lưu", "Xuất Excel/CSV, sao lưu JSON và cấu hình đồng bộ Cloud"],
     };
     const [t, sub] = titles[viewName] || ["Đi buồng", ""];
     $("pageTitle").textContent = t;
-    $("pageSubtitle").textContent = sub;
+    const subEl = $("pageSubtitle");
+    subEl.textContent = sub;
+    subEl.classList.toggle("hidden", !sub);
+    subEl.classList.toggle("live-clock", viewName === "dashboard");
 
     closeMobileSidebar();
     renderAll();
+    syncTopbarHeightVar();
   }
 
   function setSidebarCollapsed(collapsed) {
@@ -479,19 +528,19 @@
             ? "status-warning"
             : "status-normal";
         const detailLine = status.hasAssessment
-          ? `Lần gần nhất: ${S.formatDateVN(status.latest.date)} — <strong>${status.latest.score} điểm</strong> (${status.evalInfo.shortLevel}, chu kỳ ${status.evalInfo.intervalDays} ngày)`
-          : `Chưa có bản ghi đánh giá dinh dưỡng nào.`;
+          ? `${S.formatDateVN(status.latest.date)} · <strong>${status.latest.score}đ</strong> (${status.evalInfo.shortLevel}, chu kỳ ${status.evalInfo.intervalDays}N)`
+          : `Chưa có đánh giá dinh dưỡng`;
 
-        const rb = formatRoomBed(patient);
+        const rb = formatRoomBedCompact(patient);
         return `
           <div class="priority-item ${itemCls}" style="cursor:default;">
-            <div style="cursor:pointer;flex:1;" data-open-patient="${esc(patient.id)}">
-              <div class="priority-name">${esc(patient.name)} <span class="muted" style="font-weight:500;">${esc(rb ? `(${rb})` : "")}</span></div>
+            <div style="cursor:pointer;flex:1;min-width:0;" data-open-patient="${esc(patient.id)}">
+              <div class="priority-name">${esc(patient.name)} ${rb ? `<span class="bed-pill bed-pill-inline">${esc(rb)}</span>` : ""}</div>
               <div class="priority-meta">${detailLine}</div>
             </div>
             <div class="vitals-inline">
               ${nutritionBadgeHtml(status)}
-              <button class="btn btn-sm btn-secondary" data-quick-nutrition="${esc(patient.id)}">Đánh giá ngay</button>
+              <button class="btn btn-xs btn-secondary" data-quick-nutrition="${esc(patient.id)}">Đánh giá</button>
             </div>
           </div>
         `;
@@ -558,8 +607,8 @@
 
     $("kpiTotalPatients").textContent = String(patients.length);
     $("kpiInOutToday").innerHTML = `
-      <span class="kpi-flow-in" style="cursor:pointer;" data-scroll-inout title="${esc(inTip)}">Vào: ${admittedTodayPts.length}</span>
-      <span class="kpi-flow-out" style="cursor:pointer;" data-scroll-inout title="${esc(outTip)}">Ra: ${totalOutToday}</span>
+      <span class="kpi-flow-in" style="cursor:pointer;" data-scroll-inout="in" title="${esc(inTip)}">Vào: ${admittedTodayPts.length}</span>
+      <span class="kpi-flow-out" style="cursor:pointer;" data-scroll-inout="out" title="${esc(outTip)}">Ra: ${totalOutToday}</span>
     `;
     $("kpiMeasuredToday").textContent = `Đã đo HA hôm nay: ${measuredTodayCount}/${patients.length}`;
 
@@ -602,12 +651,12 @@
             ? `<span class="badge badge-info">Chưa đo HA hôm nay</span>`
             : "";
 
-          const rb = formatRoomBed(patient);
+          const rb = formatRoomBedCompact(patient);
           return `
             <div class="priority-item status-${worstSev}" data-open-patient="${esc(patient.id)}">
-              <div>
-                <div class="priority-name">${patientPrefixBadgesHtml(patient)}${esc(patient.name)}</div>
-                <div class="priority-meta">${esc(rb || "Chưa gán phòng/giường")} · ${esc(patient.diagnosis || "Chưa ghi chẩn đoán chính")}</div>
+              <div style="min-width:0;flex:1;">
+                <div class="priority-name">${patientPrefixBadgesHtml(patient)}${esc(patient.name)} ${rb ? `<span class="bed-pill bed-pill-inline">${esc(rb)}</span>` : ""}</div>
+                <div class="priority-meta">${esc(patient.diagnosis || "Chưa ghi chẩn đoán chính")}</div>
               </div>
               <div class="vitals-inline">
                 ${unmeasuredTag}
@@ -660,28 +709,46 @@
     const plannedOut = getPatientsSortedByWard().filter((p) => p.plannedDischargeDate === dateStr);
     const totalOut = dischargedLogs.length + plannedOut.length;
 
-    $("dashAdmittedTitle").textContent = `Bệnh nhân vào ngày ${S.formatDateVN(dateStr)} (${admitted.length})`;
-    $("dashDischargedTitle").textContent = `Bệnh nhân ra ngày ${S.formatDateVN(dateStr)} (${totalOut})`;
+    const totalAll = admitted.length + totalOut;
+    const activeTab = state.dashInOutTab || "all";
+
+    const tabAll = $("dashInOutTabAll");
+    const tabIn = $("dashInOutTabIn");
+    const tabOut = $("dashInOutTabOut");
+    if (tabAll) {
+      tabAll.textContent = `Tất cả (${totalAll})`;
+      tabAll.classList.toggle("active", activeTab === "all");
+    }
+    if (tabIn) {
+      tabIn.textContent = `Vào (${admitted.length})`;
+      tabIn.classList.toggle("active", activeTab === "in");
+    }
+    if (tabOut) {
+      tabOut.textContent = `Ra (${totalOut})`;
+      tabOut.classList.toggle("active", activeTab === "out");
+    }
+
+    $("dashAdmittedTitle").textContent = `Bệnh nhân vào (${admitted.length})`;
+    $("dashDischargedTitle").textContent = `Bệnh nhân ra (${totalOut})`;
 
     const admEl = $("dashboardAdmittedList");
     if (admitted.length === 0) {
-      admEl.innerHTML = `<div class="muted">Không có bệnh nhân vào trong ngày ${S.formatDateVN(dateStr)}.</div>`;
+      admEl.innerHTML = `<div class="muted" style="font-size:12.5px;">Không có bệnh nhân vào trong ngày ${S.formatDateVN(dateStr)}.</div>`;
     } else {
       admEl.innerHTML = admitted
         .map((p) => {
-          const rb = formatRoomBed(p);
+          const rb = formatRoomBedCompact(p);
           const transferNote =
             p.admissionDate && p.deptAdmissionDate && p.admissionDate !== p.deptAdmissionDate
-              ? ` · Chuyển khoa (VV ${S.formatDateVN(p.admissionDate)})`
+              ? ` · Chuyển khoa`
               : "";
           return `
-            <div class="timeline-item type-ADD" style="cursor:pointer;" data-open-patient="${esc(p.id)}">
-              <div>
-                <div><strong>${patientPrefixBadgesHtml(p)}${esc(p.name)}</strong> ${rb ? `<span class="bed-pill" style="margin-left:6px;">${esc(rb)}</span>` : ""}</div>
-                <div class="med-meta">${esc(p.gender || "")}${p.birthYear ? ` · ${esc(getAgeDisplay(p.birthYear))}` : ""}${esc(transferNote)}</div>
-                ${p.diagnosis ? `<div class="med-meta">CĐ chính: ${esc(p.diagnosis)}</div>` : ""}
+            <div class="inout-card inout-in" style="cursor:pointer;" data-open-patient="${esc(p.id)}">
+              <div class="inout-card-top">
+                <div class="inout-card-name">${patientPrefixBadgesHtml(p)}${esc(p.name)} ${rb ? `<span class="bed-pill bed-pill-inline">${esc(rb)}</span>` : ""}</div>
+                <span class="badge badge-normal">Mới vào</span>
               </div>
-              <span class="badge badge-normal">Mới vào</span>
+              <div class="inout-card-meta">${esc(p.diagnosis || "Chưa ghi CĐ")}${esc(transferNote)}</div>
             </div>
           `;
         })
@@ -690,18 +757,18 @@
 
     const outEl = $("dashboardDischargedList");
     if (totalOut === 0) {
-      outEl.innerHTML = `<div class="muted">Không có bệnh nhân ra viện trong ngày ${S.formatDateVN(dateStr)}.</div>`;
+      outEl.innerHTML = `<div class="muted" style="font-size:12.5px;">Không có bệnh nhân ra viện trong ngày ${S.formatDateVN(dateStr)}.</div>`;
     } else {
       const plannedHtml = plannedOut
         .map((p) => {
-          const rb = formatRoomBed(p);
+          const rb = formatRoomBedCompact(p);
           return `
-            <div class="timeline-item" style="border-left:4px solid var(--warning);cursor:pointer;" data-open-patient="${esc(p.id)}">
-              <div>
-                <div><strong>${patientPrefixBadgesHtml(p)}${esc(p.name)}</strong> ${rb ? `<span class="bed-pill" style="margin-left:6px;">${esc(rb)}</span>` : ""}</div>
-                <div class="med-meta">${esc(p.diagnosis || "—")}${p.dischargeNote ? ` · ${esc(p.dischargeNote)}` : ""}</div>
+            <div class="inout-card inout-planned" style="cursor:pointer;" data-open-patient="${esc(p.id)}">
+              <div class="inout-card-top">
+                <div class="inout-card-name">${patientPrefixBadgesHtml(p)}${esc(p.name)} ${rb ? `<span class="bed-pill bed-pill-inline">${esc(rb)}</span>` : ""}</div>
+                <span class="badge badge-warning">Dự kiến ra</span>
               </div>
-              <span class="badge badge-warning">Dự kiến ra</span>
+              <div class="inout-card-meta">${esc(p.diagnosis || "—")}${p.dischargeNote ? ` · ${esc(p.dischargeNote)}` : ""}</div>
             </div>
           `;
         })
@@ -709,20 +776,51 @@
 
       const doneHtml = dischargedLogs
         .map((d) => {
-          const rb = formatRoomBed({ room: d.room, bed: d.bed });
+          const rb = formatRoomBedCompact({ room: d.room, bed: d.bed });
           return `
-            <div class="timeline-item" style="border-left:4px solid var(--success);background:#fafefb;">
-              <div>
-                <div><strong>${esc(d.name)}</strong> ${rb ? `<span class="bed-pill" style="margin-left:6px;">${esc(rb)}</span>` : ""}</div>
-                <div class="med-meta">${esc(d.diagnosis || "Đã làm thủ tục ra viện")}${d.dischargedAt ? ` · Lúc ${S.formatTimeHM(new Date(d.dischargedAt))}` : ""}</div>
+            <div class="inout-card inout-done">
+              <div class="inout-card-top">
+                <div class="inout-card-name">${esc(d.name)} ${rb ? `<span class="bed-pill bed-pill-inline">${esc(rb)}</span>` : ""}</div>
+                <span class="badge badge-normal">Đã ra viện</span>
               </div>
-              <span class="badge badge-normal">Đã ra viện</span>
+              <div class="inout-card-meta">${esc(d.diagnosis || "Đã làm thủ tục ra viện")}${d.dischargedAt ? ` · ${S.formatTimeHM(new Date(d.dischargedAt))}` : ""}</div>
             </div>
           `;
         })
         .join("");
 
       outEl.innerHTML = doneHtml + plannedHtml;
+    }
+
+    // Smart visibility: hide empty half in "all" tab so zero screen area is wasted
+    const admBlock = $("dashInOutAdmittedBlock");
+    const outBlock = $("dashInOutDischargedBlock");
+    const emptyAll = $("dashInOutEmptyAll");
+    const showInHeader = activeTab === "all" && admitted.length > 0 && totalOut > 0;
+    $("dashAdmittedTitle").classList.toggle("hidden", !showInHeader);
+    $("dashDischargedTitle").classList.toggle("hidden", !showInHeader);
+
+    if (activeTab === "all") {
+      if (totalAll === 0) {
+        if (emptyAll) {
+          emptyAll.textContent = `Không có bệnh nhân vào hoặc ra viện ngày ${S.formatDateVN(dateStr)}.`;
+          emptyAll.classList.remove("hidden");
+        }
+        if (admBlock) admBlock.classList.add("hidden");
+        if (outBlock) outBlock.classList.add("hidden");
+      } else {
+        if (emptyAll) emptyAll.classList.add("hidden");
+        if (admBlock) admBlock.classList.toggle("hidden", admitted.length === 0);
+        if (outBlock) outBlock.classList.toggle("hidden", totalOut === 0);
+      }
+    } else if (activeTab === "in") {
+      if (emptyAll) emptyAll.classList.add("hidden");
+      if (admBlock) admBlock.classList.remove("hidden");
+      if (outBlock) outBlock.classList.add("hidden");
+    } else {
+      if (emptyAll) emptyAll.classList.add("hidden");
+      if (admBlock) admBlock.classList.add("hidden");
+      if (outBlock) outBlock.classList.remove("hidden");
     }
   }
 
@@ -826,7 +924,7 @@
             const evalGl = latestGl ? S.evaluateGlucose(latestGl.value, latestGl.unit) : null;
             const nutStatus = S.getPatientNutritionStatus(state.db.nutritionLogs, p.id, today);
             const meds = S.computePatientMedications(state.db.medEvents, p.id);
-            const bedTxt = formatBedLabel(p.bed) || "—";
+            const bedTxt = formatBedNumber(p.bed) || "—";
             const extVitals = latest ? formatVitalsExtraInline(latest) : "";
             const rowSev =
               (evalRes && evalRes.severity === "danger") || (evalGl && evalGl.severity === "danger")
@@ -857,15 +955,15 @@
 
             return `
               <tr class="${rowClasses}">
-                <td style="width:58px;"><span class="bed-pill">${esc(bedTxt)}</span></td>
-                <td style="min-width:148px;">
+                <td style="width:46px;"><span class="bed-pill">${esc(bedTxt)}</span></td>
+                <td style="min-width:142px;">
                   <div class="ward-patient-name" data-open-patient="${esc(p.id)}">${patientPrefixBadgesHtml(p)}${esc(p.name)}</div>
                   <div class="ward-sub">${esc(p.gender || "")}${p.birthYear ? " · " + esc(getAgeDisplay(p.birthYear)) : ""}</div>
                   ${patientStayBadgeHtml(p, today)}
                 </td>
                 <td style="min-width:145px;">
                   <div class="ward-diag-line"><strong>${esc(p.diagnosis || "Chưa cập nhật")}</strong></div>
-                  ${p.secondaryDiagnosis ? `<div class="ward-sub">CĐ phụ: ${esc(p.secondaryDiagnosis)}</div>` : ""}
+                  ${p.secondaryDiagnosis ? `<div class="ward-diag-sub">${esc(p.secondaryDiagnosis)}</div>` : ""}
                 </td>
                 <td style="min-width:185px;">${vitalsCell}</td>
                 <td style="width:76px;">${glCell}</td>
@@ -876,7 +974,7 @@
                     ${p.plannedDischargeDate ? `<span class="badge badge-warning">RV: ${S.formatDateVN(p.plannedDischargeDate)}</span>` : ""}
                   </div>
                 </td>
-                <td style="width:292px;">
+                <td style="width:330px;">
                   <div class="ward-actions">
                     <div class="ward-action-group">
                       <button class="btn btn-xs btn-act-round" data-start-round="${esc(p.id)}" title="Đi buồng & ghi y lệnh">Đi buồng</button>
@@ -885,6 +983,7 @@
                     <div class="ward-action-group">
                       <button class="btn btn-xs btn-act-vitals" data-quick-vitals="${esc(p.id)}" title="Ghi DHST">DHST</button>
                       <button class="btn btn-xs btn-act-glucose" data-quick-glucose="${esc(p.id)}" title="Ghi đường máu">ĐM</button>
+                      <button class="btn btn-xs btn-act-nutrition" data-quick-nutrition="${esc(p.id)}" title="Đánh giá dinh dưỡng">DD</button>
                     </div>
                     <span class="ward-action-divider" aria-hidden="true"></span>
                     <button class="btn btn-xs btn-act-discharge" data-discharge-patient="${esc(p.id)}" title="Bệnh nhân ra viện — xóa khỏi buồng">Ra viện</button>
@@ -954,7 +1053,9 @@
 
     const rb = formatRoomBed(pt);
     $("pageTitle").textContent = `Hồ sơ: ${pt.name}`;
-    $("pageSubtitle").textContent = `${rb || "Chưa gán phòng/giường"} · ${pt.diagnosis || "Theo dõi điều trị hằng ngày"}`;
+    const detailSubEl = $("pageSubtitle");
+    detailSubEl.textContent = `${rb || "Chưa gán phòng/giường"} · ${pt.diagnosis || "Theo dõi điều trị hằng ngày"}`;
+    detailSubEl.classList.remove("hidden", "live-clock");
 
     // Hero Card
     const hasAllergy = pt.allergy && pt.allergy.trim() && !/^không/i.test(pt.allergy.trim());
@@ -4664,7 +4765,20 @@
 
     // Delegated clicks inside mainContent
     $("mainContent").addEventListener("click", (e) => {
-      if (e.target.closest("[data-scroll-inout]")) {
+      const inOutTabBtn = e.target.closest("[data-inout-tab]");
+      if (inOutTabBtn) {
+        state.dashInOutTab = inOutTabBtn.dataset.inoutTab || "all";
+        renderDashboardInOutLists();
+        return;
+      }
+
+      const scrollInOut = e.target.closest("[data-scroll-inout]");
+      if (scrollInOut) {
+        const targetTab = scrollInOut.dataset.scrollInout;
+        if (targetTab === "in" || targetTab === "out") {
+          state.dashInOutTab = targetTab;
+          renderDashboardInOutLists();
+        }
         const card = $("dashboardInOutCard");
         if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
         return;
@@ -4842,9 +4956,26 @@
     });
   }
 
+  function syncTopbarHeightVar() {
+    const topbar = document.querySelector(".topbar");
+    if (!topbar) return;
+    document.documentElement.style.setProperty("--topbar-h", `${topbar.offsetHeight}px`);
+  }
+
   // Initialization
   async function init() {
     bindEvents();
+    syncTopbarHeightVar();
+    if (!liveClockTimer) {
+      liveClockTimer = setInterval(updateDashboardLiveClock, 1000);
+    }
+    window.addEventListener("resize", syncTopbarHeightVar);
+    if (typeof ResizeObserver !== "undefined") {
+      const topbarEl = document.querySelector(".topbar");
+      if (topbarEl) {
+        new ResizeObserver(syncTopbarHeightVar).observe(topbarEl);
+      }
+    }
     try {
       if (localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1") {
         setSidebarCollapsed(true);
