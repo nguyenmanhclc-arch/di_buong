@@ -955,6 +955,87 @@ body {
   color: #11593f;
 }
 
+.dash-panel.panel-rounds {
+  border-color: #c7dcf0;
+  border-top-color: #1a6fb5;
+}
+.dash-panel.panel-rounds .dash-panel-header {
+  background: #eff6fe;
+  border-bottom-color: #d2e4f7;
+}
+.dash-panel.panel-rounds .card-title {
+  color: #114b7d;
+}
+
+.dash-panel.panel-charts {
+  border-color: #c8daeb;
+  border-top-color: #266094;
+}
+.dash-panel.panel-charts .dash-panel-header {
+  background: #f1f6fc;
+  border-bottom-color: #d4e3f2;
+}
+.dash-panel.panel-charts .card-title {
+  color: #19456b;
+}
+
+.dash-panel.panel-scores {
+  border-color: #d6cff2;
+  border-top-color: #5b46b8;
+}
+.dash-panel.panel-scores .dash-panel-header {
+  background: #f5f2fe;
+  border-bottom-color: #ddd6f7;
+}
+.dash-panel.panel-scores .card-title {
+  color: #412f91;
+}
+.btn-panel-scores {
+  background: #ece7fc;
+  color: #412f91;
+  border-color: #c9bdf2;
+}
+.btn-panel-scores:hover {
+  background: #dfd6fa;
+  border-color: #ac99ea;
+}
+
+.btn-act-handover {
+  background: #e8f6f8;
+  color: #0b5d74;
+  border-color: #b0dce3;
+}
+.btn-act-handover:hover {
+  background: #d5eef2;
+  border-color: #80c4cf;
+}
+
+.mobile-inline-label {
+  display: none;
+}
+
+/* Sleek Subtle Scrollbars on Desktop */
+.dash-panel-body::-webkit-scrollbar,
+.modal-body::-webkit-scrollbar,
+.scores-menu-list::-webkit-scrollbar,
+.ward-table-wrap::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.dash-panel-body::-webkit-scrollbar-thumb,
+.modal-body::-webkit-scrollbar-thumb,
+.scores-menu-list::-webkit-scrollbar-thumb,
+.ward-table-wrap::-webkit-scrollbar-thumb {
+  background: #c5d6e6;
+  border-radius: 999px;
+}
+.dash-panel-body::-webkit-scrollbar-thumb:hover,
+.modal-body::-webkit-scrollbar-thumb:hover,
+.scores-menu-list::-webkit-scrollbar-thumb:hover,
+.ward-table-wrap::-webkit-scrollbar-thumb:hover {
+  background: #9eb7cf;
+}
+
 /* Handover Compact Bento Layout */
 .handover-toolbar-compact {
   padding: 10px 14px;
@@ -2065,13 +2146,14 @@ body {
 }
 
 .patient-hero {
-  padding: 18px 20px;
+  padding: 16px 20px;
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
   gap: 16px;
   flex-wrap: wrap;
-  background: linear-gradient(180deg, #ffffff 0%, #f6fbfd 100%);
+  border-left: 4px solid var(--primary);
+  background: linear-gradient(180deg, #f8fbff 0%, #ffffff 100%);
 }
 
 .hero-title {
@@ -2755,7 +2837,9 @@ body {
 }
 
 .rounds-summary-bar {
-  padding: 12px 16px;
+  padding: 10px 15px;
+  background: #f6fafe;
+  border-color: #cfe0f2;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3235,7 +3319,9 @@ body {
 
 /* Clinical Scores Module */
 .scores-top-bar {
-  padding: 12px 16px;
+  padding: 10px 15px;
+  background: #f7f4fe;
+  border-color: #d9d1f4;
 }
 
 .scores-patient-picker {
@@ -3559,19 +3645,19 @@ body {
     left: 0;
   }
   .topbar {
-    padding: 10px 12px;
+    padding: 8px 10px;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 6px;
   }
   .page-title {
-    font-size: 17px;
+    font-size: 16.5px;
   }
   .page-subtitle {
     display: none;
   }
   .page-subtitle.live-clock {
     display: block;
-    font-size: 12px;
+    font-size: 11.5px;
   }
   .topbar-actions {
     width: 100%;
@@ -3580,11 +3666,12 @@ body {
     gap: 6px;
   }
   .topbar-actions .btn {
-    padding: 8px 6px;
-    font-size: 12.5px;
+    padding: 7px 6px;
+    font-size: 12px;
+    min-height: 34px;
   }
   .main-content {
-    padding: 12px 10px calc(82px + env(safe-area-inset-bottom, 0px));
+    padding: 10px 10px calc(82px + env(safe-area-inset-bottom, 0px));
   }
   .kpi-grid,
   .kpi-grid.kpi-grid-5 {
@@ -3637,42 +3724,120 @@ body {
     padding: 7px 12px;
   }
 
-  /* Transform desktop ward table into sleek stacked Android bedside cards */
+  /* Transform desktop ward table into native Android bedside cards */
   .ward-table-wrap {
     overflow-x: visible;
+    background: var(--surface-alt);
+    padding: 6px;
   }
   .ward-table thead {
     display: none;
   }
   .ward-table,
-  .ward-table tbody,
-  .ward-table tr,
-  .ward-table td {
+  .ward-table tbody {
     display: block;
-    width: 100% !important;
-    min-width: 0 !important;
+    width: 100%;
   }
   .ward-table tbody tr {
-    padding: 10px 12px;
-    border-bottom: 1px solid var(--border-strong);
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 10px;
+    row-gap: 4px;
+    align-items: start;
+    padding: 11px 12px;
+    margin-bottom: 8px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #ffffff;
+    box-shadow: var(--shadow-sm);
+  }
+  .ward-table tbody tr:last-child {
+    margin-bottom: 0;
+  }
+  .ward-table tbody tr:nth-child(even) {
+    background: #f8fbff;
+  }
+  .ward-table tbody tr.row-allergy {
+    background: #fdf2f2;
+    border-color: #f0cfcf;
+  }
+  .ward-table tbody tr.row-danger {
+    border-left: 4px solid var(--danger);
+  }
+  .ward-table tbody tr.row-warning {
+    border-left: 4px solid #e67700;
+  }
+  .ward-table tbody tr.row-danger td:first-child,
+  .ward-table tbody tr.row-warning td:first-child {
+    box-shadow: none;
   }
   .ward-table td {
-    padding: 3px 0;
+    display: block;
+    width: auto !important;
+    min-width: 0 !important;
+    padding: 0;
     border-bottom: none;
   }
-  .ward-table td:first-child {
-    margin-bottom: 2px;
+  .ward-cell-bed {
+    grid-column: 1;
+    grid-row: 1;
+    padding-top: 2px !important;
+  }
+  .ward-cell-bed .bed-pill {
+    min-width: 36px;
+    padding: 5px 8px;
+    font-size: 13px;
+  }
+  .ward-cell-patient {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .ward-cell-diag,
+  .ward-cell-vitals,
+  .ward-cell-glucose,
+  .ward-cell-meta,
+  .ward-cell-actions {
+    grid-column: 1 / -1;
+  }
+  .ward-cell-diag {
+    padding-top: 5px !important;
+    border-top: 1px solid #edf3f8 !important;
+    margin-top: 3px;
+  }
+  .ward-cell-vitals {
+    padding-top: 3px !important;
+  }
+  .ward-cell-glucose {
+    display: flex !important;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 12.5px;
+    padding-top: 2px !important;
+  }
+  .ward-cell-glucose.ward-cell-empty {
+    display: none !important;
+  }
+  .mobile-inline-label {
+    display: inline;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-muted);
+  }
+  .ward-cell-meta {
+    padding-top: 4px !important;
   }
   .ward-actions {
     justify-content: flex-start;
     flex-wrap: wrap;
-    margin-top: 8px;
+    margin-top: 6px;
     padding-top: 8px;
-    border-top: 1px dashed var(--border);
+    border-top: 1px dashed var(--border-strong);
     gap: 6px;
   }
   .ward-action-group {
     flex-wrap: wrap;
+    gap: 6px;
   }
   .ward-action-divider {
     display: none;
@@ -3684,6 +3849,28 @@ body {
   }
   .ward-actions .btn-act-discharge {
     margin-left: auto;
+  }
+
+  /* Patient Hero & Charts on Android */
+  .patient-hero {
+    padding: 13px 14px;
+    gap: 10px;
+  }
+  .hero-title {
+    font-size: 17px;
+  }
+  .hero-latest-box {
+    width: 100%;
+  }
+  .chart-container {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .chart-container svg {
+    min-width: 520px;
+  }
+  .round-vitals-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   /* Detail header bar & action strip & handover toolbars on mobile */
@@ -3758,6 +3945,19 @@ body {
   .form-row-3 {
     grid-template-columns: 1fr;
   }
+  .form-row-2.form-row-mobile-keep {
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .form-row-2.form-row-mobile-keep .form-group {
+    min-width: 0;
+  }
+  .form-row-2.form-row-mobile-keep select,
+  .form-row-2.form-row-mobile-keep input {
+    min-width: 0;
+    width: 100%;
+    text-overflow: ellipsis;
+  }
   .form-group input,
   .form-group select,
   .form-group textarea,
@@ -3826,36 +4026,380 @@ body {
     left: 0;
     right: 0;
     bottom: 0;
-    background: var(--surface);
+    background: rgba(255, 255, 255, 0.98);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
     border-top: 1px solid var(--border-strong);
-    padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
+    padding: 5px 4px calc(6px + env(safe-area-inset-bottom, 0px));
     z-index: 32;
-    box-shadow: 0 -2px 10px rgba(16, 42, 67, 0.07);
+    box-shadow: 0 -3px 12px rgba(16, 42, 67, 0.08);
   }
   .mbn-item {
+    position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 3px;
+    gap: 2px;
     border: none;
     background: transparent;
     color: var(--text-muted);
     font-family: inherit;
     font-size: 10.5px;
     font-weight: 600;
-    padding: 4px 2px;
-    border-radius: 8px;
+    padding: 5px 2px;
+    border-radius: 9px;
     cursor: pointer;
+    transition: background 0.14s, color 0.14s, transform 0.1s;
+  }
+  .mbn-item:active {
+    transform: scale(0.95);
   }
   .mbn-item.active {
     color: var(--primary);
     background: var(--primary-soft);
+    font-weight: 700;
+  }
+  .mbn-item.active::before {
+    content: "";
+    position: absolute;
+    top: -5px;
+    left: 22%;
+    right: 22%;
+    height: 2.5px;
+    border-radius: 999px;
+    background: var(--primary);
+  }
+  .mbn-icon-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .mbn-badge {
+    position: absolute;
+    top: -5px;
+    right: -10px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--danger);
+    color: #ffffff;
+    font-size: 9.5px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+    border: 1.5px solid #ffffff;
   }
   .toast-container {
     bottom: 76px;
     right: 12px;
     left: 12px;
+  }
+}
+
+/* ============================================================
+   Polish v16 — Tinh chỉnh trực quan Web (laptop) & Android
+   ============================================================ */
+
+/* Số liệu lâm sàng canh đều, dễ so sánh */
+.kpi-value,
+.ward-vitals-line,
+.data-table td,
+.hero-stat,
+.score-number {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Focus rõ ràng, đúng tông xanh biển (bàn phím / thiết bị chạm) */
+.form-group input:focus,
+.form-group select:focus,
+.form-group textarea:focus,
+.search-box input:focus,
+.handover-toolbar input:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(26, 111, 181, 0.16);
+}
+
+.btn:focus-visible,
+.pill:focus-visible,
+.nav-item:focus-visible,
+.mbn-item:focus-visible,
+.icon-btn:focus-visible,
+.inout-tab:focus-visible,
+.score-menu-btn:focus-visible {
+  outline: 2px solid #5aa6e0;
+  outline-offset: 2px;
+}
+
+/* Bảng dữ liệu: sọc xen kẽ + tiêu đề dính khi cuộn trong khung */
+.data-table tbody tr:nth-child(even) {
+  background: #f8fbfe;
+}
+.data-table tbody tr:hover {
+  background: #eef6fd;
+}
+.table-wrap {
+  max-height: 520px;
+  overflow: auto;
+}
+.data-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  box-shadow: inset 0 -1px 0 var(--border);
+}
+.data-table th,
+.data-table td {
+  padding: 8px 11px;
+}
+.dash-panel-body.table-wrap {
+  max-height: 340px;
+}
+
+/* Tiêu đề phòng dính dưới thanh trên cùng để luôn biết đang xem phòng nào */
+.room-section {
+  overflow: clip;
+}
+.room-header {
+  position: sticky;
+  top: var(--topbar-h, 72px);
+  z-index: 6;
+}
+
+/* Laptop 13–15 inch: thu gọn bảng bệnh nhân để không phải kéo ngang */
+@media (min-width: 821px) and (max-width: 1500px) {
+  .ward-table td {
+    padding: 7px 6px;
+  }
+  .ward-cell-diag {
+    min-width: 120px !important;
+  }
+  .ward-cell-vitals {
+    min-width: 150px !important;
+  }
+  .ward-cell-meta {
+    min-width: 110px !important;
+  }
+  .ward-cell-actions {
+    width: 208px !important;
+  }
+  .ward-actions {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 5px;
+  }
+  .ward-action-divider {
+    display: none;
+  }
+  .ward-actions .btn-act-discharge {
+    margin-left: auto;
+  }
+}
+
+/* Cảm ứng: vùng chạm đủ lớn để bấm bằng ngón tay */
+@media (pointer: coarse) {
+  .btn {
+    min-height: 40px;
+  }
+  .btn-xs {
+    min-height: 34px;
+  }
+  .pill,
+  .inout-tab {
+    min-height: 34px;
+  }
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+  .inout-del-btn {
+    width: 30px;
+    height: 30px;
+    font-size: 18px;
+  }
+  .task-item input[type="checkbox"],
+  .score-criterion-left input[type="checkbox"] {
+    width: 22px;
+    height: 22px;
+  }
+  .score-criterion-item {
+    padding: 12px 13px;
+  }
+}
+
+/* Android / điện thoại */
+@media (max-width: 820px) {
+  /* Safe-area cho chế độ ứng dụng (PWA) có tai thỏ / camera */
+  .topbar {
+    padding-top: calc(8px + env(safe-area-inset-top, 0px));
+  }
+
+  /* Bảng dữ liệu → thẻ dọc: mỗi dòng 1 thẻ, mỗi ô có nhãn cột */
+  .table-wrap {
+    max-height: none;
+    overflow: visible;
+    background: var(--surface-alt);
+  }
+  .data-table.stack-mobile,
+  .data-table.stack-mobile tbody {
+    display: block;
+    width: 100%;
+  }
+  .data-table.stack-mobile thead {
+    display: none;
+  }
+  .data-table.stack-mobile tbody tr {
+    display: block;
+    margin-bottom: 8px;
+    padding: 8px 12px;
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: var(--shadow-sm);
+  }
+  .data-table.stack-mobile tbody tr:last-child {
+    margin-bottom: 0;
+  }
+  .data-table.stack-mobile td {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    padding: 5px 0;
+    border-bottom: 1px dashed #e3edf5;
+    font-size: 13px;
+    text-align: right;
+  }
+  .data-table.stack-mobile td::before {
+    content: attr(data-label);
+    flex-shrink: 0;
+    max-width: 42%;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.2px;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    text-align: left;
+  }
+  .data-table.stack-mobile td:last-child {
+    border-bottom: none;
+  }
+  .data-table.stack-mobile td:first-child {
+    justify-content: flex-start;
+    text-align: left;
+    font-weight: 700;
+    font-size: 14px;
+    padding-bottom: 7px;
+    margin-bottom: 2px;
+    border-bottom: 1px solid var(--border);
+  }
+  .data-table.stack-mobile td:first-child::before,
+  .data-table.stack-mobile td.col-actions::before,
+  .data-table.stack-mobile td[colspan]::before,
+  .data-table.stack-mobile td[data-label=""]::before {
+    display: none;
+  }
+  .data-table.stack-mobile td.col-actions {
+    width: auto;
+    justify-content: flex-end;
+  }
+  .data-table.stack-mobile td[colspan] {
+    display: block;
+    text-align: center;
+  }
+  .data-table.stack-mobile td:empty {
+    display: none;
+  }
+
+  /* Hồ sơ bệnh nhân: chỉ số mới nhất chia 2 cột gọn */
+  .hero-latest-box {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+  }
+  .hero-stat {
+    min-width: 0;
+    padding: 8px 10px;
+  }
+  .hero-meta-row {
+    gap: 4px 12px;
+    font-size: 12.5px;
+  }
+
+  /* Thanh tìm kiếm & nút xuất DHST */
+  #btnPatientsExportVitals {
+    width: 100%;
+  }
+  .room-filter-bar {
+    padding: 8px 10px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .room-filter-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .room-filter-label {
+    display: none;
+  }
+
+  /* Sổ đi buồng: thẻ y lệnh 1 cột, nút hành động xuống dòng */
+  .round-order-body {
+    grid-template-columns: 1fr;
+    padding: 10px 11px;
+  }
+  .round-order-head {
+    padding: 9px 11px;
+  }
+  .handover-meta-group .btn,
+  .handover-date-group .btn-primary {
+    flex: 1 1 auto;
+  }
+
+  /* Việc bàn giao: nút thao tác xuống dòng riêng, bấm dễ */
+  .task-item {
+    flex-wrap: wrap;
+  }
+  .task-actions-col {
+    width: 100%;
+    justify-content: flex-end;
+    padding-top: 6px;
+    border-top: 1px dashed var(--border);
+  }
+
+  /* Khung tổng quan: giới hạn chiều cao để không kéo dài trang */
+  .dash-panel-body {
+    max-height: 360px;
+  }
+  .dash-panel-body.table-wrap {
+    max-height: none;
+  }
+
+  /* Form: không tràn ngang, cuộn mượt trong cửa sổ */
+  .modal-body {
+    overscroll-behavior: contain;
+  }
+  .auth-card {
+    padding: 22px 18px;
+    border-radius: 14px;
+  }
+}
+
+/* Bàn phím ảo bật lên / điện thoại xoay ngang: ẩn thanh điều hướng đáy để không chiếm màn hình */
+@media (max-width: 820px) and (max-height: 520px) {
+  .mobile-bottom-nav {
+    display: none;
+  }
+  .main-content {
+    padding-bottom: 16px;
   }
 }
 

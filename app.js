@@ -559,20 +559,32 @@
     ).length;
     const totalAlerts = pendingTodayTasks + nutritionDueCount;
     const taskBadge = $("navTaskBadge");
+    const mbnTaskBadge = $("mbnTaskBadge");
     if (totalAlerts > 0) {
       taskBadge.textContent = String(totalAlerts);
       taskBadge.classList.remove("hidden");
+      if (mbnTaskBadge) {
+        mbnTaskBadge.textContent = totalAlerts > 99 ? "99+" : String(totalAlerts);
+        mbnTaskBadge.classList.remove("hidden");
+      }
     } else {
       taskBadge.classList.add("hidden");
+      if (mbnTaskBadge) mbnTaskBadge.classList.add("hidden");
     }
 
     const pendingRoundsToday = (state.db.roundLogs || []).filter((r) => r.date === today && !r.hisEntered).length;
     const roundsBadge = $("navRoundsBadge");
+    const mbnRoundsBadge = $("mbnRoundsBadge");
     if (pendingRoundsToday > 0) {
       roundsBadge.textContent = String(pendingRoundsToday);
       roundsBadge.classList.remove("hidden");
+      if (mbnRoundsBadge) {
+        mbnRoundsBadge.textContent = pendingRoundsToday > 99 ? "99+" : String(pendingRoundsToday);
+        mbnRoundsBadge.classList.remove("hidden");
+      }
     } else {
       roundsBadge.classList.add("hidden");
+      if (mbnRoundsBadge) mbnRoundsBadge.classList.add("hidden");
     }
 
     $("sampleDataBanner").classList.toggle("hidden", !(state.db.meta && state.db.meta.isSampleData));
@@ -584,6 +596,23 @@
     if (state.currentView === "handover") renderHandover();
     if (state.currentView === "scores") renderScoresView();
     if (state.currentView === "reports") renderReportsConfig();
+    applyResponsiveTableLabels();
+  }
+
+  // Gắn nhãn cột (data-label) cho mọi bảng dữ liệu để Android tự hiển thị dạng thẻ dọc dễ đọc
+  function applyResponsiveTableLabels() {
+    document.querySelectorAll("table.data-table").forEach((table) => {
+      const headCells = Array.from(table.querySelectorAll("thead th")).map((th) => th.textContent.trim());
+      if (headCells.length === 0) return;
+      table.classList.add("stack-mobile");
+      table.querySelectorAll("tbody tr").forEach((tr) => {
+        Array.from(tr.children).forEach((td, i) => {
+          if (td.hasAttribute("colspan")) return;
+          const label = headCells[i] || "";
+          if (td.getAttribute("data-label") !== label) td.setAttribute("data-label", label);
+        });
+      });
+    });
   }
 
   // Helper: Render nutrition reminder list (used in Dashboard & Handover)
@@ -1076,32 +1105,32 @@
                 ? "var(--warning)"
                 : "var(--text)";
             const glCell = latestGl
-              ? `<strong style="color:${glColor};">${evalGl.mmol} mmol/L</strong>
+              ? `<span class="mobile-inline-label">ĐM:</span> <strong style="color:${glColor};">${evalGl.mmol} mmol/L</strong>
                  <div class="ward-sub">${S.formatDateVN(latestGl.date)} ${esc(latestGl.time || "")}</div>`
               : `<span class="ward-sub">—</span>`;
 
             return `
               <tr class="${rowClasses}">
-                <td style="width:46px;"><span class="bed-pill${isSharedBed ? " bed-shared" : ""}"${isSharedBed ? ` title="Nằm ghép giường ${esc(bedTxt.split(".")[0])}"` : ""}>${esc(bedTxt)}</span></td>
-                <td style="min-width:142px;">
+                <td class="ward-cell-bed" style="width:46px;"><span class="bed-pill${isSharedBed ? " bed-shared" : ""}"${isSharedBed ? ` title="Nằm ghép giường ${esc(bedTxt.split(".")[0])}"` : ""}>${esc(bedTxt)}</span></td>
+                <td class="ward-cell-patient" style="min-width:142px;">
                   <div class="ward-patient-name" data-open-patient="${esc(p.id)}">${patientPrefixBadgesHtml(p)}${esc(p.name)}</div>
                   <div class="ward-sub">${esc(p.gender || "")}${p.birthYear ? " · " + esc(getAgeDisplay(p.birthYear)) : ""}</div>
                   ${patientStayBadgeHtml(p, today)}
                 </td>
-                <td style="min-width:145px;">
+                <td class="ward-cell-diag" style="min-width:145px;">
                   <div class="ward-diag-line"><strong>${esc(p.diagnosis || "Chưa cập nhật")}</strong></div>
                   ${p.secondaryDiagnosis ? `<div class="ward-diag-sub">${esc(p.secondaryDiagnosis)}</div>` : ""}
                 </td>
-                <td style="min-width:185px;">${vitalsCell}</td>
-                <td style="width:76px;">${glCell}</td>
-                <td style="min-width:145px;">
+                <td class="ward-cell-vitals" style="min-width:185px;">${vitalsCell}</td>
+                <td class="ward-cell-glucose${latestGl ? "" : " ward-cell-empty"}" style="width:76px;">${glCell}</td>
+                <td class="ward-cell-meta" style="min-width:145px;">
                   <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                     <span class="badge badge-neutral">${meds.active.length} thuốc</span>
                     ${nutritionBadgeHtml(nutStatus)}
                     ${p.plannedDischargeDate ? `<span class="badge badge-warning">RV: ${S.formatDateVN(p.plannedDischargeDate)}</span>` : ""}
                   </div>
                 </td>
-                <td style="width:330px;">
+                <td class="ward-cell-actions" style="width:330px;">
                   <div class="ward-actions">
                     <div class="ward-action-group">
                       <button class="btn btn-xs btn-act-round" data-start-round="${esc(p.id)}" title="Đi buồng & ghi y lệnh">Đi buồng</button>
@@ -5299,6 +5328,15 @@
   // Initialization
   async function init() {
     bindEvents();
+    // Tự gắn nhãn cột cho bảng mỗi khi nội dung được vẽ lại (hiển thị thẻ dọc trên Android)
+    let tableLabelTimer = null;
+    const mainEl = $("mainContent");
+    if (mainEl && typeof MutationObserver !== "undefined") {
+      new MutationObserver(() => {
+        clearTimeout(tableLabelTimer);
+        tableLabelTimer = setTimeout(applyResponsiveTableLabels, 30);
+      }).observe(mainEl, { childList: true, subtree: true });
+    }
     syncTopbarHeightVar();
     if (!liveClockTimer) {
       liveClockTimer = setInterval(updateDashboardLiveClock, 1000);
