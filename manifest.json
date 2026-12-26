@@ -1,0 +1,20 @@
+{
+  "name": "Đi buồng — Theo Dõi Điều Trị Bệnh Nhân",
+  "short_name": "Đi buồng",
+  "description": "Công cụ đi buồng theo dõi DHST, đường máu mao mạch, thuốc, dinh dưỡng, y lệnh và thang điểm lâm sàng.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f3f7fb",
+  "theme_color": "#102a43",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

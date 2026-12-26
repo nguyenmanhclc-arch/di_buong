@@ -1,0 +1,4875 @@
+/**
+ * MedTrack Main Application Controller
+ * Supports:
+ * - Blood Pressure & Heart Rate tracking + SVG charts + alerts
+ * - Capillary Blood Glucose (6h/11h/17h/21h or any time) + Injection/Oral/None + SVG chart
+ * - Added & Withdrawn Medications with explicit Reasons + automatic Active Medication synthesis
+ * - Nutrition Assessment (0-2 -> 7d, 3-4 -> 5d, 5-6 -> 3d) + automatic Due/Overdue Reminders
+ * - Daily Handover & Tasks + Printable PDF Sheets + CSV/Excel (UTF-8 BOM) & JSON backup
+ */
+(function () {
+  "use strict";
+
+  const S = window.MedTrackStorage;
+  const C = window.MedTrackCharts;
+  const SC = window.DiBuongScores;
+  const SHIFT_AUTHOR_KEY = "medtrack_shift_author_v1";
+  const SIDEBAR_COLLAPSED_KEY = "dibuong_sidebar_collapsed_v1";
+
+  const ADD_MED_REASON_CHIPS = [
+    "Bắt đầu phác đồ điều trị",
+    "Chỉ số chưa đạt mục tiêu",
+    "Phối hợp",
+    "Thay thuốc cũ",
+    "Triệu chứng mới",
+  ];
+
+  const WITHDRAW_MED_REASON_CHIPS = [
+    "Tác dụng phụ",
+    "Đổi phác đồ",
+    "Hết liệu trình",
+    "Không dung nạp",
+    "Dị ứng",
+    "Điều chỉnh liều",
+  ];
+
+  const state = {
+    db: S.LocalStorageAdapter.load(),
+    currentView: "dashboard",
+    selectedPatientId: null,
+    patientSearch: "",
+    patientFilter: "all",
+    selectedRoom: "all",
+    chartDays: 7,
+    dashInOutDate: S.formatDateISO(new Date()),
+    roundsDate: S.formatDateISO(new Date()),
+    roundsHisFilter: "all",
+    handoverDate: S.formatDateISO(new Date()),
+    handoverCatFilter: "all",
+    selectedTaskIds: new Set(),
+    handoverInitDate: null,
+    activeScoreId: "padua",
+    scorePatientId: "",
+    scoreCheckedIds: new Set(),
+    exportVitalsSession: "Sáng",
+  };
+
+  // DOM helpers
+  const $ = (id) => document.getElementById(id);
+  const esc = (str) =>
+    String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+
+  function showToast(msg) {
+    const container = $("toastContainer");
+    const el = document.createElement("div");
+    el.className = "toast";
+    el.textContent = msg;
+    container.appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = "0";
+      el.style.transition = "opacity 0.25s";
+      setTimeout(() => el.remove(), 260);
+    }, 3000);
+  }
+
+  function saveDb() {
+    S.LocalStorageAdapter.save(state.db);
+    S.syncToSupabaseIfConfigured(state.db).then((res) => {
+      if (res.mode === "auth_expired") {
+        showToast("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại để đồng bộ.");
+        showAuthGate();
+        return;
+      }
+      updateStorageIndicator(res.synced, res.syncedAt);
+    });
+  }
+
+  function updateStorageIndicator(isCloudSynced, syncedAtIso) {
+    const cfg = S.SupabaseConfig.get();
+    const session = S.SupabaseAuth.getSession();
+    const dot = $("storageModePill").querySelector(".status-dot");
+    const text = $("storageModeText");
+    const accPanel = $("accountPanel");
+
+    if (cfg && session) {
+      accPanel.classList.remove("hidden");
+      $("authUserEmail").textContent = session.user.email;
+      dot.className = "status-dot cloud";
+      const timeLabel = syncedAtIso ? ` (${S.formatTimeHM(new Date(syncedAtIso))})` : "";
+      text.textContent = isCloudSynced ? `Đã đồng bộ Cloud${timeLabel}` : "Đang chờ mạng để đồng bộ";
+    } else if (cfg) {
+      accPanel.classList.add("hidden");
+      dot.className = "status-dot cloud";
+      text.textContent = "Cloud đã cấu hình (chưa đăng nhập)";
+    } else {
+      accPanel.classList.add("hidden");
+      dot.className = "status-dot local";
+      text.textContent = "Lưu cục bộ (Offline-ready)";
+    }
+  }
+
+  function showAuthGate(errorMsg) {
+    $("appShell").classList.add("hidden");
+    $("authOverlay").classList.remove("hidden");
+    const errBox = $("authErrorBox");
+    if (errorMsg) {
+      errBox.textContent = errorMsg;
+      errBox.classList.remove("hidden");
+    } else {
+      errBox.classList.add("hidden");
+    }
+    $("authPasswordInput").value = "";
+    setTimeout(() => $("authEmailInput").focus(), 50);
+  }
+
+  function hideAuthGate() {
+    $("authOverlay").classList.add("hidden");
+    $("appShell").classList.remove("hidden");
+  }
+
+  async function syncWithCloudNow(isInitialBoot) {
+    const pullRes = await S.pullFromSupabaseIfConfigured();
+    if (pullRes.mode === "auth_expired" || pullRes.mode === "auth_required") {
+      showAuthGate("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
+      return false;
+    }
+    if (pullRes.ok && pullRes.hasRemoteRow && pullRes.data) {
+      state.db = pullRes.data;
+      S.LocalStorageAdapter.save(state.db);
+      updateStorageIndicator(true, pullRes.updatedAt);
+      if (!isInitialBoot) {
+        renderAll();
+        showToast("Đã tải dữ liệu mới nhất từ Supabase Cloud.");
+      }
+      return true;
+    }
+    if (pullRes.ok && !pullRes.hasRemoteRow) {
+      // First login on an empty Cloud account: upload current local data (if real) or clean DB
+      const pushRes = await S.syncToSupabaseIfConfigured(state.db);
+      updateStorageIndicator(pushRes.synced, pushRes.syncedAt);
+      if (!isInitialBoot) {
+        showToast(pushRes.synced ? "Đã khởi tạo và đồng bộ dữ liệu lên Cloud!" : "Không thể đồng bộ lên Cloud lúc này.");
+      }
+      return pushRes.synced;
+    }
+    updateStorageIndicator(false);
+    if (!isInitialBoot) {
+      showToast("Chưa thể kết nối Cloud (kiểm tra mạng hoặc bảng SQL medtrack_user_data).");
+    }
+    return false;
+  }
+
+  // Domain queries
+  function getPatientById(id) {
+    return state.db.patients.find((p) => p.id === id) || null;
+  }
+
+  function getPatientVitals(patientId) {
+    return state.db.vitals
+      .filter((v) => v.patientId === patientId)
+      .slice()
+      .sort((a, b) => `${b.date}T${b.time || "00:00"}`.localeCompare(`${a.date}T${a.time || "00:00"}`));
+  }
+
+  function getLatestVital(patientId) {
+    const list = getPatientVitals(patientId);
+    return list.length > 0 ? list[0] : null;
+  }
+
+  function getPatientGlucose(patientId) {
+    return (state.db.glucoseLogs || [])
+      .filter((g) => g.patientId === patientId)
+      .slice()
+      .sort((a, b) => `${b.date}T${b.time || "00:00"}`.localeCompare(`${a.date}T${a.time || "00:00"}`));
+  }
+
+  function getLatestGlucose(patientId) {
+    const list = getPatientGlucose(patientId);
+    return list.length > 0 ? list[0] : null;
+  }
+
+  function hasVitalOnDate(patientId, dateStr) {
+    return state.db.vitals.some((v) => v.patientId === patientId && v.date === dateStr);
+  }
+
+  function hasMedChangeOnDate(patientId, dateStr) {
+    return state.db.medEvents.some((e) => e.patientId === patientId && e.date === dateStr);
+  }
+
+  function getAgeDisplay(birthYear) {
+    if (!birthYear) return "";
+    const age = new Date().getFullYear() - Number(birthYear);
+    return age > 0 && age < 130 ? `${birthYear} (${age} tuổi)` : String(birthYear);
+  }
+
+  function formatRoomBed(pt) {
+    if (!pt) return "";
+    const parts = [];
+    if (pt.room && pt.room.trim()) {
+      const r = pt.room.trim();
+      parts.push(/^p(\.|hòng)/i.test(r) ? r : `Phòng ${r}`);
+    }
+    if (pt.bed && pt.bed.trim()) {
+      const b = pt.bed.trim();
+      parts.push(/^g(\.|iường)/i.test(b) ? b : `Giường ${b}`);
+    }
+    if (parts.length > 0) return parts.join(" · ");
+    return pt.code || "";
+  }
+
+  function normalizeRoomGroup(roomStr) {
+    const raw = String(roomStr || "").trim();
+    if (!raw) return { key: "__unassigned__", label: "Chưa phân phòng", rawValue: "" };
+    // Normalize "201", "P.201", "P 201", "Phòng 201" -> same group key "201" & clean label "Phòng 201"
+    const stripped = raw.replace(/^(phòng|p\.?)\s*/i, "").trim();
+    const key = (stripped || raw).toLowerCase();
+    const label = stripped ? `Phòng ${stripped}` : raw;
+    return { key, label, rawValue: raw };
+  }
+
+  function formatBedLabel(bedStr) {
+    const raw = String(bedStr || "").trim();
+    if (!raw) return "";
+    return /^g(\.|iường)/i.test(raw) ? raw : `Giường ${raw}`;
+  }
+
+  function severityBadgeHtml(evalRes) {
+    if (!evalRes) return `<span class="badge badge-neutral">Chưa đo</span>`;
+    const cls =
+      evalRes.severity === "danger"
+        ? "badge-danger"
+        : evalRes.severity === "warning"
+        ? "badge-warning"
+        : "badge-normal";
+    return `<span class="badge ${cls}"><span class="badge-dot"></span>${esc(evalRes.label)}</span>`;
+  }
+
+  function nutritionBadgeHtml(nutStatus) {
+    if (!nutStatus || !nutStatus.hasAssessment) {
+      return `<span class="badge badge-danger"><span class="badge-dot"></span>Chưa đánh giá DD</span>`;
+    }
+    if (nutStatus.reminderState === "overdue") {
+      return `<span class="badge badge-danger"><span class="badge-dot"></span>Quá hạn DD (${Math.abs(nutStatus.daysUntilDue)} ngày)</span>`;
+    }
+    if (nutStatus.reminderState === "due_today") {
+      return `<span class="badge badge-warning"><span class="badge-dot"></span>Đến hạn DD hôm nay</span>`;
+    }
+    if (nutStatus.reminderState === "due_soon") {
+      return `<span class="badge badge-info"><span class="badge-dot"></span>Đánh giá DD ngày mai</span>`;
+    }
+    return `<span class="badge badge-normal"><span class="badge-dot"></span>DD ${nutStatus.latest.score}đ · hẹn ${S.formatDateVN(nutStatus.nextDueDate)}</span>`;
+  }
+
+  function txBadgeHtml(log) {
+    const type = log.treatmentType || "none";
+    const detail = log.treatmentDetail ? `: ${esc(log.treatmentDetail)}` : "";
+    if (type === "injection") return `<span class="badge badge-purple">Tiêm${detail}</span>`;
+    if (type === "oral") return `<span class="badge badge-info">Thuốc viên${detail}</span>`;
+    if (type === "both") return `<span class="badge badge-warning">Thuốc viên + Tiêm${detail}</span>`;
+    return `<span class="badge badge-neutral">Không xử trí</span>`;
+  }
+
+  function hasRealAllergy(pt) {
+    return Boolean(pt && pt.allergy && pt.allergy.trim() && !/^(không|khong|none|no|-|—)/i.test(pt.allergy.trim()));
+  }
+
+  function allergyBadgeHtml(pt) {
+    if (!hasRealAllergy(pt)) return "";
+    const tip = `Tiền sử dị ứng: ${pt.allergy.trim()}`;
+    return `<span class="allergy-badge" title="${esc(tip)}" aria-label="${esc(tip)}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="6" x2="12" y2="14"/><circle cx="12" cy="18.5" r="1" fill="currentColor" stroke="none"/></svg></span>`;
+  }
+
+  function patientPrefixBadgesHtml(pt) {
+    return `${allergyBadgeHtml(pt)}${dischargeCheckBadgeHtml(pt)}`;
+  }
+
+  function dischargeCheckBadgeHtml(pt) {
+    if (!pt || !pt.plannedDischargeDate) return "";
+    const tip = `Có kế hoạch ra viện: ${S.formatDateVN(pt.plannedDischargeDate)}${pt.dischargeNote ? ` — ${pt.dischargeNote}` : ""}`;
+    return `<span class="rv-check-badge" title="${esc(tip)}" aria-label="${esc(tip)}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>`;
+  }
+
+  function formatShortDatesList(datesArr) {
+    if (!Array.isArray(datesArr) || datesArr.length === 0) return "";
+    return datesArr
+      .slice()
+      .sort()
+      .map((iso) => {
+        const parts = String(iso).split("-");
+        return parts.length === 3 ? `${parts[2]}/${parts[1]}` : iso;
+      })
+      .join(", ");
+  }
+
+  function formatStayDuration(isoDate, todayIso) {
+    if (!isoDate) return "";
+    const diff = S.diffDaysISO(isoDate, todayIso || S.formatDateISO(new Date()));
+    if (diff < 0) return "Chưa đến";
+    if (diff === 0) return "Hôm nay (N1)";
+    return `${diff} ngày`;
+  }
+
+  function patientStayBadgeHtml(pt, todayIso) {
+    if (!pt || (!pt.admissionDate && !pt.deptAdmissionDate)) return "";
+    const ref = todayIso || S.formatDateISO(new Date());
+    const parts = [];
+    const tips = [];
+    let maxDays = 0;
+
+    if (pt.admissionDate) {
+      const d = S.diffDaysISO(pt.admissionDate, ref);
+      if (d > maxDays) maxDays = d;
+      parts.push(`Viện: ${formatStayDuration(pt.admissionDate, ref)}`);
+      tips.push(`Vào viện: ${S.formatDateVN(pt.admissionDate)}`);
+    }
+    if (pt.deptAdmissionDate) {
+      const d = S.diffDaysISO(pt.deptAdmissionDate, ref);
+      parts.push(`Khoa: ${formatStayDuration(pt.deptAdmissionDate, ref)}`);
+      tips.push(`Vào khoa: ${S.formatDateVN(pt.deptAdmissionDate)}`);
+    }
+    const longCls = maxDays >= 14 ? " stay-long" : "";
+    return `<div class="stay-pill${longCls}" title="${esc(tips.join(" · "))}">${esc(parts.join(" · "))}</div>`;
+  }
+
+  function formatVitalsExtraInline(v) {
+    if (!v) return "";
+    const parts = [];
+    if (v.rr != null && v.rr !== "") parts.push(`NT ${v.rr} l/p`);
+    if (v.spo2 != null && v.spo2 !== "") parts.push(`SpO2 ${v.spo2}%`);
+    if (v.temp != null && v.temp !== "") parts.push(`t° ${v.temp}°C`);
+    return parts.join(" · ");
+  }
+
+  function isPatientAbnormal(patientId) {
+    const latestV = getLatestVital(patientId);
+    const evalV = latestV ? S.evaluateVitals(latestV.sys, latestV.dia, latestV.hr, latestV.rr, latestV.spo2, latestV.temp) : null;
+    const latestG = getLatestGlucose(patientId);
+    const evalG = latestG ? S.evaluateGlucose(latestG.value, latestG.unit) : null;
+    return Boolean((evalV && evalV.isAbnormal) || (evalG && evalG.isAbnormal));
+  }
+
+  // Navigation
+  function switchView(viewName, patientId) {
+    state.currentView = viewName;
+    if (patientId !== undefined) state.selectedPatientId = patientId;
+
+    document.querySelectorAll(".view").forEach((el) => el.classList.remove("active"));
+    const target = $(`view-${viewName}`);
+    if (target) target.classList.add("active");
+
+    document.querySelectorAll(".nav-item, .mbn-item").forEach((btn) => {
+      const activeNav = viewName === "patient-detail" ? "patients" : viewName;
+      btn.classList.toggle("active", btn.dataset.view === activeNav);
+    });
+
+    const titles = {
+      dashboard: ["Tổng quan hôm nay", `Ngày ${S.formatDateVN(S.formatDateISO(new Date()))} — Huyết áp, nhịp tim, đường huyết, thuốc & nhắc dinh dưỡng`],
+      patients: ["Danh sách bệnh nhân", "Quản lý hồ sơ điều trị, sinh hiệu, đường huyết, dinh dưỡng và đơn thuốc hiện tại"],
+      "patient-detail": ["Hồ sơ theo dõi điều trị", "Biểu đồ xu hướng, lịch sử y lệnh đi buồng, đánh giá dinh dưỡng và đơn thuốc tổng hợp"],
+      rounds: ["Sổ Đi buồng & Y lệnh", "Xem lại & trích xuất toàn bộ y lệnh đi buồng để thao tác nhập vào phần mềm bệnh viện (HIS)"],
+      handover: ["Công việc & Bàn giao ngày", "Tổng hợp thuốc thêm/thu hồi, đường huyết, nhắc dinh dưỡng, sinh hiệu và in phiếu PDF"],
+      scores: ["Thang điểm lâm sàng", "PADUA, IMPROVE, Morse trượt ngã, Gút, Viêm khớp dạng thấp, CHA₂DS₂-VASc, HAS-BLED, CURB-65, qSOFA, eGFR & BMI"],
+      reports: ["Xuất báo cáo & Sao lưu", "Xuất Excel/CSV, sao lưu JSON và cấu hình đồng bộ Cloud"],
+    };
+    const [t, sub] = titles[viewName] || ["Đi buồng", ""];
+    $("pageTitle").textContent = t;
+    $("pageSubtitle").textContent = sub;
+
+    closeMobileSidebar();
+    renderAll();
+  }
+
+  function setSidebarCollapsed(collapsed) {
+    const sb = $("sidebar");
+    const btn = $("btnToggleSidebar");
+    sb.classList.toggle("collapsed", Boolean(collapsed));
+    if (btn) {
+      btn.title = collapsed ? "Mở rộng thanh bên" : "Thu gọn thanh bên";
+    }
+    try {
+      localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? "1" : "0");
+    } catch (_) {}
+  }
+
+  function openMobileSidebar() {
+    $("sidebar").classList.add("open");
+    $("sidebarBackdrop").classList.remove("hidden");
+  }
+
+  function closeMobileSidebar() {
+    $("sidebar").classList.remove("open");
+    $("sidebarBackdrop").classList.add("hidden");
+  }
+
+  // Main render dispatcher
+  function renderAll() {
+    const today = S.formatDateISO(new Date());
+    $("navPatientCount").textContent = String(state.db.patients.length);
+
+    const pendingTodayTasks = state.db.tasks.filter((t) => t.date === today && !t.done).length;
+    const nutritionDueCount = state.db.patients.filter(
+      (p) => S.getPatientNutritionStatus(state.db.nutritionLogs, p.id, today).needsAction
+    ).length;
+    const totalAlerts = pendingTodayTasks + nutritionDueCount;
+    const taskBadge = $("navTaskBadge");
+    if (totalAlerts > 0) {
+      taskBadge.textContent = String(totalAlerts);
+      taskBadge.classList.remove("hidden");
+    } else {
+      taskBadge.classList.add("hidden");
+    }
+
+    const pendingRoundsToday = (state.db.roundLogs || []).filter((r) => r.date === today && !r.hisEntered).length;
+    const roundsBadge = $("navRoundsBadge");
+    if (pendingRoundsToday > 0) {
+      roundsBadge.textContent = String(pendingRoundsToday);
+      roundsBadge.classList.remove("hidden");
+    } else {
+      roundsBadge.classList.add("hidden");
+    }
+
+    $("sampleDataBanner").classList.toggle("hidden", !(state.db.meta && state.db.meta.isSampleData));
+
+    if (state.currentView === "dashboard") renderDashboard();
+    if (state.currentView === "patients") renderPatientsList();
+    if (state.currentView === "patient-detail") renderPatientDetail();
+    if (state.currentView === "rounds") renderRoundsView();
+    if (state.currentView === "handover") renderHandover();
+    if (state.currentView === "scores") renderScoresView();
+    if (state.currentView === "reports") renderReportsConfig();
+  }
+
+  // Helper: Render nutrition reminder list (used in Dashboard & Handover)
+  function renderNutritionReminderList(container, refDate, showOnlyActionNeeded) {
+    const items = state.db.patients
+      .map((p) => ({
+        patient: p,
+        status: S.getPatientNutritionStatus(state.db.nutritionLogs, p.id, refDate),
+      }))
+      .filter((x) => (showOnlyActionNeeded ? x.status.needsAction : true))
+      .sort((a, b) => {
+        const rank = (st) =>
+          st.reminderState === "overdue"
+            ? 0
+            : st.reminderState === "due_today"
+            ? 1
+            : st.reminderState === "missing"
+            ? 2
+            : st.reminderState === "due_soon"
+            ? 3
+            : 4;
+        return rank(a.status) - rank(b.status) || a.status.daysUntilDue - b.status.daysUntilDue;
+      });
+
+    if (items.length === 0) {
+      container.innerHTML = `<div class="empty-state">Tất cả bệnh nhân đều đã được đánh giá dinh dưỡng và chưa đến hạn đánh giá lại.</div>`;
+      return;
+    }
+
+    container.innerHTML = items
+      .map(({ patient, status }) => {
+        const itemCls =
+          status.reminderState === "overdue" || status.reminderState === "missing"
+            ? "status-danger"
+            : status.reminderState === "due_today" || status.reminderState === "due_soon"
+            ? "status-warning"
+            : "status-normal";
+        const detailLine = status.hasAssessment
+          ? `Lần gần nhất: ${S.formatDateVN(status.latest.date)} — <strong>${status.latest.score} điểm</strong> (${status.evalInfo.shortLevel}, chu kỳ ${status.evalInfo.intervalDays} ngày)`
+          : `Chưa có bản ghi đánh giá dinh dưỡng nào.`;
+
+        const rb = formatRoomBed(patient);
+        return `
+          <div class="priority-item ${itemCls}" style="cursor:default;">
+            <div style="cursor:pointer;flex:1;" data-open-patient="${esc(patient.id)}">
+              <div class="priority-name">${esc(patient.name)} <span class="muted" style="font-weight:500;">${esc(rb ? `(${rb})` : "")}</span></div>
+              <div class="priority-meta">${detailLine}</div>
+            </div>
+            <div class="vitals-inline">
+              ${nutritionBadgeHtml(status)}
+              <button class="btn btn-sm btn-secondary" data-quick-nutrition="${esc(patient.id)}">Đánh giá ngay</button>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  // VIEW 1: DASHBOARD
+  function renderDashboard() {
+    const today = S.formatDateISO(new Date());
+    const patients = state.db.patients;
+
+    let measuredTodayCount = 0;
+    let abnormalCount = 0;
+    let nutritionDueCount = 0;
+
+    const enriched = patients.map((p) => {
+      const latest = getLatestVital(p.id);
+      const evalRes = latest ? S.evaluateVitals(latest.sys, latest.dia, latest.hr, latest.rr, latest.spo2, latest.temp) : null;
+      const latestGl = getLatestGlucose(p.id);
+      const evalGl = latestGl ? S.evaluateGlucose(latestGl.value, latestGl.unit) : null;
+      const nutStatus = S.getPatientNutritionStatus(state.db.nutritionLogs, p.id, today);
+
+      const measuredToday = hasVitalOnDate(p.id, today);
+      if (measuredToday) measuredTodayCount++;
+      if ((evalRes && evalRes.isAbnormal) || (evalGl && evalGl.isAbnormal)) abnormalCount++;
+      if (nutStatus.needsAction) nutritionDueCount++;
+
+      let score = 0;
+      if ((evalRes && evalRes.severity === "danger") || (evalGl && evalGl.severity === "danger")) score = 3;
+      else if ((evalRes && evalRes.severity === "warning") || (evalGl && evalGl.severity === "warning")) score = 2;
+      else if (!measuredToday) score = 1;
+
+      return { patient: p, latest, evalRes, latestGl, evalGl, measuredToday, score };
+    });
+
+    const todayMeds = state.db.medEvents
+      .filter((e) => e.date === today)
+      .slice()
+      .sort((a, b) => (b.time || "").localeCompare(a.time || ""));
+    const addedCount = todayMeds.filter((e) => e.action === "ADD").length;
+    const withdrawnCount = todayMeds.filter((e) => e.action === "WITHDRAW").length;
+
+    const todayTasks = state.db.tasks.filter((t) => t.date === today);
+    const pendingTasks = todayTasks.filter((t) => !t.done).length;
+
+    const admittedTodayPts = patients.filter(
+      (p) => p.deptAdmissionDate === today || (!p.deptAdmissionDate && p.admissionDate === today)
+    );
+    const dischargedTodayLogs = (state.db.dischargedLogs || []).filter((d) => d.date === today);
+    const plannedDischargeTodayPts = patients.filter((p) => p.plannedDischargeDate === today);
+    const totalOutToday = dischargedTodayLogs.length + plannedDischargeTodayPts.length;
+
+    const inTip = admittedTodayPts.length
+      ? `BN vào hôm nay: ${admittedTodayPts.map((p) => p.name).join(", ")}`
+      : "Chưa có bệnh nhân mới vào hôm nay";
+    const outNames = [
+      ...dischargedTodayLogs.map((d) => `${d.name} (đã ra)`),
+      ...plannedDischargeTodayPts.map((p) => `${p.name} (dự kiến ra)`),
+    ];
+    const outTip = outNames.length
+      ? `BN ra hôm nay: ${outNames.join(", ")}`
+      : "Chưa có bệnh nhân ra viện hôm nay";
+
+    $("kpiTotalPatients").textContent = String(patients.length);
+    $("kpiInOutToday").innerHTML = `
+      <span class="kpi-flow-in" style="cursor:pointer;" data-scroll-inout title="${esc(inTip)}">Vào: ${admittedTodayPts.length}</span>
+      <span class="kpi-flow-out" style="cursor:pointer;" data-scroll-inout title="${esc(outTip)}">Ra: ${totalOutToday}</span>
+    `;
+    $("kpiMeasuredToday").textContent = `Đã đo HA hôm nay: ${measuredTodayCount}/${patients.length}`;
+
+    // Render Admitted / Discharged list for selected date (defaults to today)
+    renderDashboardInOutLists();
+    $("kpiAbnormalCount").textContent = String(abnormalCount);
+    $("kpiNutritionDue").textContent = String(nutritionDueCount);
+    $("kpiNutritionMeta").textContent = nutritionDueCount > 0 ? "Cần đánh giá lại / quá hạn" : "Đều đúng lịch hẹn";
+    $("kpiMedChangesToday").textContent = String(todayMeds.length);
+    $("kpiMedChangesBreakdown").textContent = `Thêm: ${addedCount} · Thu hồi: ${withdrawnCount}`;
+    $("kpiPendingTasks").textContent = String(pendingTasks);
+    $("kpiTaskSummary").textContent = `Tổng ${todayTasks.length} việc (${todayTasks.length - pendingTasks} đã xong)`;
+
+    // Nutrition Reminders card
+    renderNutritionReminderList($("dashboardNutritionReminders"), today, false);
+
+    // Priority Patients List
+    const priorityEl = $("dashboardPriorityList");
+    if (enriched.length === 0) {
+      priorityEl.innerHTML = `<div class="empty-state">Chưa có bệnh nhân nào. Nhấn <strong>“Thêm bệnh nhân”</strong> ở góc trên để bắt đầu.</div>`;
+    } else {
+      enriched.sort((a, b) => b.score - a.score || a.patient.name.localeCompare(b.patient.name, "vi"));
+      priorityEl.innerHTML = enriched
+        .map(({ patient, latest, evalRes, latestGl, evalGl, measuredToday }) => {
+          const worstSev =
+            (evalRes && evalRes.severity === "danger") || (evalGl && evalGl.severity === "danger")
+              ? "danger"
+              : (evalRes && evalRes.severity === "warning") || (evalGl && evalGl.severity === "warning")
+              ? "warning"
+              : "normal";
+          const vitalsHtml = latest
+            ? `<span class="badge badge-neutral">HA ${latest.sys}/${latest.dia}</span>
+               <span class="badge badge-neutral">Mạch ${latest.hr}</span>
+               ${severityBadgeHtml(evalRes)}`
+            : `<span class="badge badge-neutral">Chưa đo HA</span>`;
+          const glHtml = latestGl
+            ? `<span class="badge ${evalGl.severity === "danger" ? "badge-danger" : evalGl.severity === "warning" ? "badge-warning" : "badge-purple"}">ĐM ${evalGl.mmol} mmol/L</span>`
+            : "";
+          const unmeasuredTag = !measuredToday
+            ? `<span class="badge badge-info">Chưa đo HA hôm nay</span>`
+            : "";
+
+          const rb = formatRoomBed(patient);
+          return `
+            <div class="priority-item status-${worstSev}" data-open-patient="${esc(patient.id)}">
+              <div>
+                <div class="priority-name">${patientPrefixBadgesHtml(patient)}${esc(patient.name)}</div>
+                <div class="priority-meta">${esc(rb || "Chưa gán phòng/giường")} · ${esc(patient.diagnosis || "Chưa ghi chẩn đoán chính")}</div>
+              </div>
+              <div class="vitals-inline">
+                ${unmeasuredTag}
+                ${vitalsHtml}
+                ${glHtml}
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    // Today's Med Changes
+    const medsEl = $("dashboardTodayMeds");
+    if (todayMeds.length === 0) {
+      medsEl.innerHTML = `<div class="empty-state">Hôm nay chưa có thay đổi thuốc thêm hoặc thu hồi nào.</div>`;
+    } else {
+      medsEl.innerHTML = todayMeds
+        .map((ev) => {
+          const pt = getPatientById(ev.patientId);
+          const isAdd = ev.action === "ADD";
+          return `
+            <div class="timeline-item type-${ev.action}" style="cursor:pointer;" data-open-patient="${esc(ev.patientId)}">
+              <div>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span class="badge ${isAdd ? "badge-normal" : "badge-danger"}">${isAdd ? "+ Thuốc thêm" : "− Thuốc thu hồi"}</span>
+                  <strong>${esc(ev.medName)}</strong>
+                  ${ev.dosage ? `<span class="muted">(${esc(ev.dosage)})</span>` : ""}
+                  ${ev.source ? `<span class="badge badge-info">${esc(ev.source)}</span>` : ""}
+                </div>
+                <div class="med-meta">BN: <strong>${esc(pt ? pt.name : "Đã xóa")}</strong> · ${esc(ev.time || "--:--")}</div>
+                ${ev.reason ? `<div class="med-meta"><strong>Lý do:</strong> ${esc(ev.reason)}</div>` : ""}
+                ${ev.note ? `<div class="med-meta">Ghi chú: ${esc(ev.note)}</div>` : ""}
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+  }
+
+  function renderDashboardInOutLists() {
+    const dateStr = state.dashInOutDate || S.formatDateISO(new Date());
+    $("dashInOutDateInput").value = dateStr;
+
+    const admitted = getPatientsSortedByWard().filter(
+      (p) => p.deptAdmissionDate === dateStr || (!p.deptAdmissionDate && p.admissionDate === dateStr)
+    );
+    const dischargedLogs = (state.db.dischargedLogs || []).filter((d) => d.date === dateStr);
+    const plannedOut = getPatientsSortedByWard().filter((p) => p.plannedDischargeDate === dateStr);
+    const totalOut = dischargedLogs.length + plannedOut.length;
+
+    $("dashAdmittedTitle").textContent = `Bệnh nhân vào ngày ${S.formatDateVN(dateStr)} (${admitted.length})`;
+    $("dashDischargedTitle").textContent = `Bệnh nhân ra ngày ${S.formatDateVN(dateStr)} (${totalOut})`;
+
+    const admEl = $("dashboardAdmittedList");
+    if (admitted.length === 0) {
+      admEl.innerHTML = `<div class="muted">Không có bệnh nhân vào trong ngày ${S.formatDateVN(dateStr)}.</div>`;
+    } else {
+      admEl.innerHTML = admitted
+        .map((p) => {
+          const rb = formatRoomBed(p);
+          const transferNote =
+            p.admissionDate && p.deptAdmissionDate && p.admissionDate !== p.deptAdmissionDate
+              ? ` · Chuyển khoa (VV ${S.formatDateVN(p.admissionDate)})`
+              : "";
+          return `
+            <div class="timeline-item type-ADD" style="cursor:pointer;" data-open-patient="${esc(p.id)}">
+              <div>
+                <div><strong>${patientPrefixBadgesHtml(p)}${esc(p.name)}</strong> ${rb ? `<span class="bed-pill" style="margin-left:6px;">${esc(rb)}</span>` : ""}</div>
+                <div class="med-meta">${esc(p.gender || "")}${p.birthYear ? ` · ${esc(getAgeDisplay(p.birthYear))}` : ""}${esc(transferNote)}</div>
+                ${p.diagnosis ? `<div class="med-meta">CĐ chính: ${esc(p.diagnosis)}</div>` : ""}
+              </div>
+              <span class="badge badge-normal">Mới vào</span>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    const outEl = $("dashboardDischargedList");
+    if (totalOut === 0) {
+      outEl.innerHTML = `<div class="muted">Không có bệnh nhân ra viện trong ngày ${S.formatDateVN(dateStr)}.</div>`;
+    } else {
+      const plannedHtml = plannedOut
+        .map((p) => {
+          const rb = formatRoomBed(p);
+          return `
+            <div class="timeline-item" style="border-left:4px solid var(--warning);cursor:pointer;" data-open-patient="${esc(p.id)}">
+              <div>
+                <div><strong>${patientPrefixBadgesHtml(p)}${esc(p.name)}</strong> ${rb ? `<span class="bed-pill" style="margin-left:6px;">${esc(rb)}</span>` : ""}</div>
+                <div class="med-meta">${esc(p.diagnosis || "—")}${p.dischargeNote ? ` · ${esc(p.dischargeNote)}` : ""}</div>
+              </div>
+              <span class="badge badge-warning">Dự kiến ra</span>
+            </div>
+          `;
+        })
+        .join("");
+
+      const doneHtml = dischargedLogs
+        .map((d) => {
+          const rb = formatRoomBed({ room: d.room, bed: d.bed });
+          return `
+            <div class="timeline-item" style="border-left:4px solid var(--success);background:#fafefb;">
+              <div>
+                <div><strong>${esc(d.name)}</strong> ${rb ? `<span class="bed-pill" style="margin-left:6px;">${esc(rb)}</span>` : ""}</div>
+                <div class="med-meta">${esc(d.diagnosis || "Đã làm thủ tục ra viện")}${d.dischargedAt ? ` · Lúc ${S.formatTimeHM(new Date(d.dischargedAt))}` : ""}</div>
+              </div>
+              <span class="badge badge-normal">Đã ra viện</span>
+            </div>
+          `;
+        })
+        .join("");
+
+      outEl.innerHTML = doneHtml + plannedHtml;
+    }
+  }
+
+  // VIEW 2: PATIENTS LIST (Grouped by Room, sorted by Bed)
+  function renderPatientsList() {
+    const today = S.formatDateISO(new Date());
+    const q = state.patientSearch.trim().toLowerCase();
+    const filter = state.patientFilter;
+
+    // Step 1: Apply search & clinical filters
+    const filteredList = state.db.patients.filter((p) => {
+      if (q) {
+        const hay = `${p.name} ${p.room || ""} ${p.bed || ""} ${p.code || ""} ${p.diagnosis || ""} ${p.secondaryDiagnosis || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (filter === "abnormal") return isPatientAbnormal(p.id);
+      if (filter === "nutrition_due") return S.getPatientNutritionStatus(state.db.nutritionLogs, p.id, today).needsAction;
+      if (filter === "unmeasured") return !hasVitalOnDate(p.id, today);
+      if (filter === "medchanged") return hasMedChangeOnDate(p.id, today);
+      return true;
+    });
+
+    // Step 2: Group filtered patients by room
+    const roomMap = new Map();
+    for (const p of filteredList) {
+      const rg = normalizeRoomGroup(p.room);
+      if (!roomMap.has(rg.key)) {
+        roomMap.set(rg.key, {
+          key: rg.key,
+          label: rg.label,
+          rawValue: rg.rawValue,
+          isUnassigned: rg.key === "__unassigned__",
+          patients: [],
+        });
+      }
+      roomMap.get(rg.key).patients.push(p);
+    }
+
+    // Sort rooms naturally (Phòng 201 -> Phòng 202 -> Phòng 210), unassigned last
+    const roomGroups = Array.from(roomMap.values()).sort((a, b) => {
+      if (a.isUnassigned !== b.isUnassigned) return a.isUnassigned ? 1 : -1;
+      return a.key.localeCompare(b.key, "vi", { numeric: true, sensitivity: "base" });
+    });
+
+    // Sort patients within each room by Bed naturally, then Name
+    for (const g of roomGroups) {
+      g.patients.sort((a, b) => {
+        const ba = String(a.bed || "").trim();
+        const bb = String(b.bed || "").trim();
+        if (ba && !bb) return -1;
+        if (!ba && bb) return 1;
+        const bedCmp = ba.localeCompare(bb, "vi", { numeric: true, sensitivity: "base" });
+        if (bedCmp !== 0) return bedCmp;
+        return a.name.localeCompare(b.name, "vi");
+      });
+    }
+
+    // Ensure selectedRoom still exists
+    if (state.selectedRoom !== "all" && !roomMap.has(state.selectedRoom)) {
+      state.selectedRoom = "all";
+    }
+
+    // Render Room Quick-Filter Bar when there are >= 2 rooms
+    const roomBar = $("roomFilterBar");
+    if (roomGroups.length >= 2) {
+      roomBar.classList.remove("hidden");
+      roomBar.innerHTML =
+        `<span class="room-filter-label">Chọn nhanh phòng:</span>` +
+        `<button class="pill ${state.selectedRoom === "all" ? "active" : ""}" data-room-filter="all">Tất cả (${filteredList.length})</button>` +
+        roomGroups
+          .map(
+            (g) =>
+              `<button class="pill ${state.selectedRoom === g.key ? "active" : ""}" data-room-filter="${esc(g.key)}">${esc(g.label)} (${g.patients.length})</button>`
+          )
+          .join("");
+    } else {
+      roomBar.classList.add("hidden");
+    }
+
+    const visibleGroups =
+      state.selectedRoom === "all" ? roomGroups : roomGroups.filter((g) => g.key === state.selectedRoom);
+
+    const container = $("patientCardsGrid");
+    if (visibleGroups.length === 0) {
+      container.innerHTML = `<div class="empty-state">Không tìm thấy bệnh nhân phù hợp bộ lọc hiện tại.</div>`;
+      return;
+    }
+
+    container.innerHTML = visibleGroups
+      .map((group) => {
+        const abnormalInRoom = group.patients.filter((p) => isPatientAbnormal(p.id)).length;
+        const nutDueInRoom = group.patients.filter(
+          (p) => S.getPatientNutritionStatus(state.db.nutritionLogs, p.id, today).needsAction
+        ).length;
+
+        const rowsHtml = group.patients
+          .map((p) => {
+            const latest = getLatestVital(p.id);
+            const evalRes = latest ? S.evaluateVitals(latest.sys, latest.dia, latest.hr, latest.rr, latest.spo2, latest.temp) : null;
+            const latestGl = getLatestGlucose(p.id);
+            const evalGl = latestGl ? S.evaluateGlucose(latestGl.value, latestGl.unit) : null;
+            const nutStatus = S.getPatientNutritionStatus(state.db.nutritionLogs, p.id, today);
+            const meds = S.computePatientMedications(state.db.medEvents, p.id);
+            const bedTxt = formatBedLabel(p.bed) || "—";
+            const extVitals = latest ? formatVitalsExtraInline(latest) : "";
+            const rowSev =
+              (evalRes && evalRes.severity === "danger") || (evalGl && evalGl.severity === "danger")
+                ? "row-danger"
+                : (evalRes && evalRes.severity === "warning") || (evalGl && evalGl.severity === "warning")
+                ? "row-warning"
+                : "";
+            const rowClasses = [rowSev, hasRealAllergy(p) ? "row-allergy" : ""].filter(Boolean).join(" ");
+
+            const vitalsCell = latest
+              ? `<div class="ward-vitals-line">
+                   <strong>HA ${latest.sys}/${latest.dia}</strong> · <span>Mạch ${latest.hr}</span>
+                   ${severityBadgeHtml(evalRes)}
+                 </div>
+                 <div class="ward-sub">${extVitals ? `${esc(extVitals)} · ` : ""}${S.formatDateVN(latest.date)} ${esc(latest.time || "")}</div>`
+              : `<span class="badge badge-neutral">Chưa đo</span>`;
+
+            const glColor =
+              evalGl && evalGl.severity === "danger"
+                ? "var(--danger)"
+                : evalGl && evalGl.severity === "warning"
+                ? "var(--warning)"
+                : "var(--text)";
+            const glCell = latestGl
+              ? `<strong style="color:${glColor};">${evalGl.mmol} mmol/L</strong>
+                 <div class="ward-sub">${S.formatDateVN(latestGl.date)} ${esc(latestGl.time || "")}</div>`
+              : `<span class="ward-sub">—</span>`;
+
+            return `
+              <tr class="${rowClasses}">
+                <td style="width:58px;"><span class="bed-pill">${esc(bedTxt)}</span></td>
+                <td style="min-width:148px;">
+                  <div class="ward-patient-name" data-open-patient="${esc(p.id)}">${patientPrefixBadgesHtml(p)}${esc(p.name)}</div>
+                  <div class="ward-sub">${esc(p.gender || "")}${p.birthYear ? " · " + esc(getAgeDisplay(p.birthYear)) : ""}</div>
+                  ${patientStayBadgeHtml(p, today)}
+                </td>
+                <td style="min-width:145px;">
+                  <div class="ward-diag-line"><strong>${esc(p.diagnosis || "Chưa cập nhật")}</strong></div>
+                  ${p.secondaryDiagnosis ? `<div class="ward-sub">CĐ phụ: ${esc(p.secondaryDiagnosis)}</div>` : ""}
+                </td>
+                <td style="min-width:185px;">${vitalsCell}</td>
+                <td style="width:76px;">${glCell}</td>
+                <td style="min-width:145px;">
+                  <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                    <span class="badge badge-neutral">${meds.active.length} thuốc</span>
+                    ${nutritionBadgeHtml(nutStatus)}
+                    ${p.plannedDischargeDate ? `<span class="badge badge-warning">RV: ${S.formatDateVN(p.plannedDischargeDate)}</span>` : ""}
+                  </div>
+                </td>
+                <td style="width:292px;">
+                  <div class="ward-actions">
+                    <div class="ward-action-group">
+                      <button class="btn btn-xs btn-act-round" data-start-round="${esc(p.id)}" title="Đi buồng & ghi y lệnh">Đi buồng</button>
+                      <button class="btn btn-xs btn-act-detail" data-open-patient="${esc(p.id)}">Chi tiết</button>
+                    </div>
+                    <div class="ward-action-group">
+                      <button class="btn btn-xs btn-act-vitals" data-quick-vitals="${esc(p.id)}" title="Ghi DHST">DHST</button>
+                      <button class="btn btn-xs btn-act-glucose" data-quick-glucose="${esc(p.id)}" title="Ghi đường máu">ĐM</button>
+                    </div>
+                    <span class="ward-action-divider" aria-hidden="true"></span>
+                    <button class="btn btn-xs btn-act-discharge" data-discharge-patient="${esc(p.id)}" title="Bệnh nhân ra viện — xóa khỏi buồng">Ra viện</button>
+                  </div>
+                </td>
+              </tr>
+            `;
+          })
+          .join("");
+
+        return `
+          <div class="room-section">
+            <div class="room-header ${group.isUnassigned ? "room-unassigned" : ""}">
+              <div class="room-header-left">
+                <span class="room-title">${esc(group.label)}</span>
+                <span class="pill-count">${group.patients.length} BN</span>
+                ${abnormalInRoom > 0 ? `<span class="badge badge-danger">${abnormalInRoom} bất thường</span>` : ""}
+                ${nutDueInRoom > 0 ? `<span class="badge badge-warning">${nutDueInRoom} đến hạn DD</span>` : ""}
+              </div>
+              ${
+                group.isUnassigned
+                  ? ""
+                  : `<button class="btn btn-xs btn-outline" data-add-patient-room="${esc(group.rawValue || group.label)}">+ Thêm BN</button>`
+              }
+            </div>
+            <div class="room-body">
+              <div class="ward-table-wrap">
+                <table class="ward-table">
+                  <thead>
+                    <tr>
+                      <th>Giường</th>
+                      <th>Bệnh nhân</th>
+                      <th>Chẩn đoán</th>
+                      <th>DHST gần nhất</th>
+                      <th>Đường máu</th>
+                      <th>Thuốc &amp; Dinh dưỡng</th>
+                      <th style="text-align:right;">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody>${rowsHtml}</tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  // VIEW 3: PATIENT DETAIL
+  function renderPatientDetail() {
+    const pt = getPatientById(state.selectedPatientId);
+    if (!pt) {
+      switchView("patients");
+      return;
+    }
+
+    const today = S.formatDateISO(new Date());
+    const allVitals = getPatientVitals(pt.id);
+    const allGlucose = getPatientGlucose(pt.id);
+    const latest = allVitals[0] || null;
+    const latestEval = latest ? S.evaluateVitals(latest.sys, latest.dia, latest.hr, latest.rr, latest.spo2, latest.temp) : null;
+    const latestGl = allGlucose[0] || null;
+    const latestGlEval = latestGl ? S.evaluateGlucose(latestGl.value, latestGl.unit) : null;
+    const medSummary = S.computePatientMedications(state.db.medEvents, pt.id);
+    const nutStatus = S.getPatientNutritionStatus(state.db.nutritionLogs, pt.id, today);
+
+    const rb = formatRoomBed(pt);
+    $("pageTitle").textContent = `Hồ sơ: ${pt.name}`;
+    $("pageSubtitle").textContent = `${rb || "Chưa gán phòng/giường"} · ${pt.diagnosis || "Theo dõi điều trị hằng ngày"}`;
+
+    // Hero Card
+    const hasAllergy = pt.allergy && pt.allergy.trim() && !/^không/i.test(pt.allergy.trim());
+    $("patientHeroCard").innerHTML = `
+      <div>
+        <div class="hero-title">${patientPrefixBadgesHtml(pt)}${esc(pt.name)} ${severityBadgeHtml(latestEval)}</div>
+        <div class="hero-meta-row">
+          <span><strong>Phòng:</strong> ${esc(pt.room || "—")}</span>
+          <span><strong>Giường:</strong> ${esc(pt.bed || "—")}</span>
+          <span><strong>Giới:</strong> ${esc(pt.gender || "—")}</span>
+          <span><strong>Năm sinh:</strong> ${esc(getAgeDisplay(pt.birthYear) || "—")}</span>
+          ${pt.admissionDate ? `<span><strong>Vào viện:</strong> ${S.formatDateVN(pt.admissionDate)} (${esc(formatStayDuration(pt.admissionDate, today))})</span>` : ""}
+          ${pt.deptAdmissionDate ? `<span><strong>Vào khoa:</strong> ${S.formatDateVN(pt.deptAdmissionDate)} (${esc(formatStayDuration(pt.deptAdmissionDate, today))})</span>` : ""}
+        </div>
+        <div class="hero-meta-row" style="margin-top:6px;">
+          <span><strong>Chẩn đoán chính:</strong> ${esc(pt.diagnosis || "Chưa ghi")}</span>
+        </div>
+        ${pt.secondaryDiagnosis ? `<div class="hero-meta-row" style="margin-top:4px;"><span><strong>Chẩn đoán phụ:</strong> ${esc(pt.secondaryDiagnosis)}</span></div>` : ""}
+        ${pt.plannedDischargeDate ? `<div class="hero-meta-row" style="margin-top:4px;"><span class="badge badge-warning">Kế hoạch ra viện: ${S.formatDateVN(pt.plannedDischargeDate)}${pt.dischargeNote ? ` — ${esc(pt.dischargeNote)}` : ""}</span></div>` : ""}
+        ${pt.notes ? `<div class="hero-meta-row" style="margin-top:4px;"><span><strong>Ghi chú:</strong> ${esc(pt.notes)}</span></div>` : ""}
+        ${hasAllergy ? `<div class="hero-allergy">Tiền sử dị ứng: ${esc(pt.allergy)}</div>` : `<div class="hero-meta-row" style="margin-top:4px;"><span><strong>Tiền sử dị ứng:</strong> ${esc(pt.allergy || "Không ghi nhận")}</span></div>`}
+      </div>
+      <div class="hero-latest-box">
+        <div class="hero-stat">
+          <div class="vital-box-label">Sinh hiệu gần nhất</div>
+          <div class="vital-box-val">${latest ? `${latest.sys}/${latest.dia} · <small>${latest.hr} l/p</small>` : "--/--"}</div>
+          <div class="muted">${latest ? `${formatVitalsExtraInline(latest) || `${S.formatDateVN(latest.date)} ${latest.time || ""}`}` : "Chưa đo"}</div>
+        </div>
+        <div class="hero-stat">
+          <div class="vital-box-label">Đường huyết gần nhất</div>
+          <div class="vital-box-val">${latestGl ? `${latestGlEval.mmol} <small style="font-size:12px;">mmol/L</small>` : "—"}</div>
+          <div class="muted">${latestGl ? `${S.formatDateVN(latestGl.date)} ${latestGl.time || ""}` : "Chưa thử"}</div>
+        </div>
+        <div class="hero-stat">
+          <div class="vital-box-label">Đơn thuốc hiện tại</div>
+          <div class="vital-box-val">${medSummary.active.length} <small style="font-size:12px;">thuốc</small></div>
+          <div class="muted">Đã thu hồi: ${medSummary.withdrawn.length}</div>
+        </div>
+      </div>
+    `;
+
+    // Patient Rounding History (Y lệnh đã ghi khi đi buồng)
+    const ptRounds = (state.db.roundLogs || [])
+      .filter((r) => r.patientId === pt.id)
+      .slice()
+      .sort((a, b) => `${b.date}T${b.time || "00:00"}_${b.createdAt || ""}`.localeCompare(`${a.date}T${a.time || "00:00"}_${a.createdAt || ""}`));
+    const ptRoundsEl = $("patientRoundHistoryList");
+    if (ptRounds.length === 0) {
+      ptRoundsEl.innerHTML = `<div class="empty-state">Chưa có lượt đi buồng nào cho bệnh nhân này. Bấm <strong>“Khám đi buồng”</strong> để ghi nhận 7 mục y lệnh.</div>`;
+    } else {
+      ptRoundsEl.innerHTML = ptRounds.map((r) => renderRoundOrderCardHtml(r, false)).join("");
+    }
+
+    // Charts filtered by range
+    let chartVitals = allVitals;
+    let chartGlucose = allGlucose;
+    if (state.chartDays !== "all") {
+      const cutoff = S.daysAgoISO(Number(state.chartDays) - 1);
+      chartVitals = allVitals.filter((v) => v.date >= cutoff);
+      chartGlucose = allGlucose.filter((g) => g.date >= cutoff);
+    }
+    C.renderBloodPressureChart($("bpChartContainer"), chartVitals);
+    C.renderHeartRateChart($("hrChartContainer"), chartVitals);
+    C.renderGlucoseChart($("glucoseChartContainer"), chartGlucose);
+
+    // Nutrition Summary + History
+    const nutBox = $("patientNutritionSummary");
+    nutBox.className = `nutrition-summary-box state-${nutStatus.reminderState}`;
+    if (!nutStatus.hasAssessment) {
+      nutBox.innerHTML = `
+        <div>
+          <strong>Bệnh nhân chưa có bản ghi đánh giá dinh dưỡng.</strong>
+          <div class="muted">Hãy ghi nhận điểm đánh giá (0–6) để hệ thống tự động đặt lịch nhắc sau 7 / 5 / 3 ngày.</div>
+        </div>
+        <button class="btn btn-sm btn-primary" data-quick-nutrition="${esc(pt.id)}">Đánh giá ngay</button>
+      `;
+    } else {
+      nutBox.innerHTML = `
+        <div>
+          <div><strong>Lần đánh giá gần nhất (${S.formatDateVN(nutStatus.latest.date)}):</strong> ${nutStatus.latest.score} điểm — <strong>${esc(nutStatus.evalInfo.level)}</strong></div>
+          <div class="muted" style="margin-top:3px;">Quy tắc: ${esc(nutStatus.evalInfo.ruleText)} · <strong>${esc(nutStatus.reminderLabel)}</strong></div>
+          ${nutStatus.latest.note ? `<div class="muted" style="margin-top:2px;">Nhận xét: ${esc(nutStatus.latest.note)}</div>` : ""}
+        </div>
+        <div class="btn-group">
+          ${nutritionBadgeHtml(nutStatus)}
+          <button class="btn btn-sm btn-primary" data-quick-nutrition="${esc(pt.id)}">Đánh giá lại</button>
+        </div>
+      `;
+    }
+
+    const nutHistEl = $("patientNutritionHistory");
+    if (nutStatus.history.length === 0) {
+      nutHistEl.innerHTML = "";
+    } else {
+      nutHistEl.innerHTML = nutStatus.history
+        .map((n) => {
+          const ev = S.evaluateNutritionScore(n.score);
+          const badgeCls = ev.severity === "danger" ? "badge-danger" : ev.severity === "warning" ? "badge-warning" : "badge-normal";
+          return `
+            <div class="timeline-item">
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <strong>${S.formatDateVN(n.date)}</strong>
+                  <span class="badge ${badgeCls}">${n.score} điểm — ${esc(ev.shortLevel)}</span>
+                  <span class="muted">Hẹn đánh giá lại: <strong>${S.formatDateVN(n.nextDueDate || S.addDaysISO(n.date, ev.intervalDays))}</strong> (sau ${ev.intervalDays} ngày)</span>
+                </div>
+                ${n.note ? `<div class="med-meta">${esc(n.note)}</div>` : ""}
+              </div>
+              <button class="icon-btn" title="Xóa bản ghi đánh giá dinh dưỡng này" data-delete-nutrition="${esc(n.id)}">✕</button>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    // Patient Clinical Score History
+    const ptScores = (state.db.scoreLogs || [])
+      .filter((s) => s.patientId === pt.id)
+      .slice()
+      .sort((a, b) => `${b.date}T${b.time || "00:00"}_${b.createdAt || ""}`.localeCompare(`${a.date}T${a.time || "00:00"}_${a.createdAt || ""}`));
+    const ptScoresEl = $("patientScoreHistoryList");
+    if (ptScores.length === 0) {
+      ptScoresEl.innerHTML = `<div class="empty-state">Chưa có kết quả thang điểm nào được lưu cho bệnh nhân này.</div>`;
+    } else {
+      ptScoresEl.innerHTML = ptScores.map((sc) => renderScoreLogItemHtml(sc, false)).join("");
+    }
+
+    // Active Medications (auto-synthesized)
+    $("activeMedCount").textContent = `${medSummary.active.length} thuốc`;
+    const activeEl = $("activeMedsList");
+    if (medSummary.active.length === 0) {
+      activeEl.innerHTML = `<div class="empty-state">Bệnh nhân hiện chưa có thuốc đang sử dụng. Nhấn <strong>“Thêm thuốc mới”</strong> để bổ sung.</div>`;
+    } else {
+      activeEl.innerHTML = medSummary.active
+        .map(
+          (m) => `
+          <div class="med-item">
+            <div>
+              <div class="med-name">${esc(m.medName)} ${m.source ? `<span class="badge badge-info" style="margin-left:4px;">${esc(m.source)}</span>` : ""}</div>
+              ${m.dosage ? `<div class="med-dosage">${esc(m.dosage)}</div>` : ""}
+              <div class="med-meta">Bắt đầu: ${S.formatDateVN(m.addedDate)}${m.reason ? ` · <strong>Lý do:</strong> ${esc(m.reason)}` : ""}</div>
+              ${m.note ? `<div class="med-meta">Ghi chú: ${esc(m.note)}</div>` : ""}
+            </div>
+            <button class="btn btn-sm btn-danger-outline" data-withdraw-drug="${esc(m.medName)}">− Thu hồi</button>
+          </div>
+        `
+        )
+        .join("");
+    }
+
+    // Medication History (ADD + WITHDRAW)
+    const histEl = $("medEventsList");
+    if (medSummary.history.length === 0) {
+      histEl.innerHTML = `<div class="empty-state">Chưa có lịch sử thêm hoặc thu hồi thuốc.</div>`;
+    } else {
+      histEl.innerHTML = medSummary.history
+        .map((ev) => {
+          const isAdd = ev.action === "ADD";
+          return `
+            <div class="timeline-item type-${ev.action}">
+              <div>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span class="badge ${isAdd ? "badge-normal" : "badge-danger"}">${isAdd ? "+ Thêm thuốc" : "− Thu hồi"}</span>
+                  <strong>${esc(ev.medName)}</strong>
+                  ${ev.source ? `<span class="badge badge-info">${esc(ev.source)}</span>` : ""}
+                </div>
+                ${ev.dosage ? `<div class="med-dosage">${esc(ev.dosage)}</div>` : ""}
+                <div class="med-meta">${S.formatDateVN(ev.date)} ${ev.time || ""}${ev.reason ? ` · <strong>Lý do:</strong> ${esc(ev.reason)}` : ""}</div>
+                ${ev.note ? `<div class="med-meta">Ghi chú: ${esc(ev.note)}</div>` : ""}
+              </div>
+              <button class="icon-btn" title="Xóa bản ghi thuốc này" data-delete-med-event="${esc(ev.id)}">✕</button>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    // Glucose History Table
+    const glBody = $("glucoseTableBody");
+    if (allGlucose.length === 0) {
+      glBody.innerHTML = `<tr><td colspan="7"><div class="empty-state">Chưa có kết quả đường huyết mao mạch nào. Nhấn <strong>“Nhập đường huyết”</strong> để ghi nhận.</div></td></tr>`;
+    } else {
+      glBody.innerHTML = allGlucose
+        .map((g) => {
+          const ev = S.evaluateGlucose(g.value, g.unit);
+          const valStr = g.unit === "mg/dL" ? `<strong>${g.value} mg/dL</strong> <span class="muted">(${ev.mmol} mmol/L)</span>` : `<strong>${ev.mmol} mmol/L</strong>`;
+          return `
+            <tr>
+              <td><strong>${S.formatDateVN(g.date)}</strong> ${esc(g.time || "")}</td>
+              <td><span class="badge badge-neutral">${esc(g.slot || "Bất kỳ")}</span></td>
+              <td>${valStr}</td>
+              <td>${severityBadgeHtml(ev)}</td>
+              <td>${txBadgeHtml(g)}</td>
+              <td>${esc(g.note || "—")}</td>
+              <td class="col-actions">
+                <button class="icon-btn" title="Xóa kết quả đường máu này" data-delete-glucose="${esc(g.id)}">✕</button>
+              </td>
+            </tr>
+          `;
+        })
+        .join("");
+    }
+
+    // Vitals History Table
+    const tbody = $("vitalsTableBody");
+    if (allVitals.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="10"><div class="empty-state">Chưa có lần đo sinh hiệu nào.</div></td></tr>`;
+    } else {
+      tbody.innerHTML = allVitals
+        .map((v) => {
+          const ev = S.evaluateVitals(v.sys, v.dia, v.hr, v.rr, v.spo2, v.temp);
+          return `
+            <tr>
+              <td><strong>${S.formatDateVN(v.date)}</strong> ${esc(v.time || "")}</td>
+              <td>${esc(v.session || S.guessSession(v.time))}</td>
+              <td><strong>${v.sys}/${v.dia}</strong> mmHg</td>
+              <td><strong>${v.hr}</strong> l/p</td>
+              <td>${v.rr != null && v.rr !== "" ? `<strong>${v.rr}</strong> l/p` : "—"}</td>
+              <td>${v.spo2 != null && v.spo2 !== "" ? `<strong>${v.spo2}%</strong>` : "—"}</td>
+              <td>${v.temp != null && v.temp !== "" ? `<strong>${v.temp}°C</strong>` : "—"}</td>
+              <td>${severityBadgeHtml(ev)}</td>
+              <td>${esc(v.note || "—")}</td>
+              <td class="col-actions">
+                <button class="icon-btn" title="Xóa lần đo này" data-delete-vital="${esc(v.id)}">✕</button>
+              </td>
+            </tr>
+          `;
+        })
+        .join("");
+    }
+  }
+
+  // VIEW 3.5: DAILY ROUNDS & HIS ORDERS
+  function getPatientsSortedByWard() {
+    return state.db.patients.slice().sort((a, b) => {
+      const ra = normalizeRoomGroup(a.room);
+      const rb = normalizeRoomGroup(b.room);
+      if (ra.key === "__unassigned__" && rb.key !== "__unassigned__") return 1;
+      if (ra.key !== "__unassigned__" && rb.key === "__unassigned__") return -1;
+      const rCmp = ra.key.localeCompare(rb.key, "vi", { numeric: true, sensitivity: "base" });
+      if (rCmp !== 0) return rCmp;
+      const bCmp = String(a.bed || "").localeCompare(String(b.bed || ""), "vi", { numeric: true, sensitivity: "base" });
+      if (bCmp !== 0) return bCmp;
+      return a.name.localeCompare(b.name, "vi");
+    });
+  }
+
+  function renderRoundOrderCardHtml(r, showPatientHeader) {
+    const pt = getPatientById(r.patientId);
+    const rb = pt ? formatRoomBed(pt) : "";
+    const blocks = [];
+
+    if (r.vitals && (r.vitals.sys || r.vitals.dia || r.vitals.hr || r.vitals.rr || r.vitals.spo2 || r.vitals.temp || r.vitals.note)) {
+      const parts = [];
+      if (r.vitals.sys && r.vitals.dia) parts.push(`HA ${r.vitals.sys}/${r.vitals.dia} mmHg`);
+      if (r.vitals.hr) parts.push(`Mạch ${r.vitals.hr} l/p`);
+      if (r.vitals.rr) parts.push(`NT ${r.vitals.rr} l/p`);
+      if (r.vitals.spo2) parts.push(`SpO2 ${r.vitals.spo2}%`);
+      if (r.vitals.temp) parts.push(`t° ${r.vitals.temp}°C`);
+      blocks.push(`
+        <div class="round-order-block">
+          <div class="round-order-block-title">1. Dấu hiệu sinh tồn</div>
+          <div><strong>${esc(parts.join(" · ") || "Ghi nhận diễn biến")}</strong></div>
+          ${r.vitals.note ? `<div class="muted" style="margin-top:2px;">${esc(r.vitals.note)}</div>` : ""}
+        </div>
+      `);
+    }
+
+    if (r.addedDiagnosis && r.addedDiagnosis.text) {
+      const tgt = r.addedDiagnosis.target === "primary" ? "Cập nhật CĐ chính" : "Bổ sung CĐ phụ";
+      blocks.push(`
+        <div class="round-order-block">
+          <div class="round-order-block-title">2. Thêm chẩn đoán (${tgt})</div>
+          <div><strong>${esc(r.addedDiagnosis.text)}</strong></div>
+        </div>
+      `);
+    }
+
+    if (Array.isArray(r.addedMeds) && r.addedMeds.length > 0) {
+      const lines = r.addedMeds
+        .map((m) => {
+          const dStr = formatShortDatesList(m.dates);
+          return `<div>• <strong>${esc(m.medName)}</strong>${m.dosage ? ` (${esc(m.dosage)})` : ""}${m.source ? ` <span class="badge badge-info">${esc(m.source)}</span>` : ""}${dStr ? ` <span class="badge badge-neutral">Ngày: ${esc(dStr)}</span>` : ""}${m.reason ? ` <span class="muted">— ${esc(m.reason)}</span>` : ""}</div>`;
+        })
+        .join("");
+      blocks.push(`
+        <div class="round-order-block block-add">
+          <div class="round-order-block-title">3. Thêm thuốc (${r.addedMeds.length})</div>
+          ${lines}
+        </div>
+      `);
+    }
+
+    if (Array.isArray(r.removedMeds) && r.removedMeds.length > 0) {
+      const lines = r.removedMeds
+        .map((m) => {
+          const dStr = formatShortDatesList(m.dates);
+          return `<div>• <strong>${esc(m.medName)}</strong>${m.quantity ? ` (${esc(m.quantity)})` : ""}${dStr ? ` <span class="badge badge-neutral">Ngày: ${esc(dStr)}</span>` : ""}${m.reason ? ` <span class="muted">— Lý do: ${esc(m.reason)}</span>` : ""}</div>`;
+        })
+        .join("");
+      blocks.push(`
+        <div class="round-order-block block-remove">
+          <div class="round-order-block-title">4. Thu hồi (${r.removedMeds.length})</div>
+          ${lines}
+        </div>
+      `);
+    }
+
+    if (r.labs && r.labs.trim()) {
+      blocks.push(`
+        <div class="round-order-block">
+          <div class="round-order-block-title">5. Thêm Xét nghiệm - CLS${r.labsDate ? ` (Ngày ${S.formatDateVN(r.labsDate)})` : ""}</div>
+          <div>${esc(r.labs)}</div>
+        </div>
+      `);
+    }
+
+    if (r.consult && r.consult.trim()) {
+      blocks.push(`
+        <div class="round-order-block">
+          <div class="round-order-block-title">6. Hội chẩn</div>
+          <div>${esc(r.consult)}</div>
+        </div>
+      `);
+    }
+
+    if (r.dischargePlan && r.dischargePlan.planned) {
+      blocks.push(`
+        <div class="round-order-block block-discharge">
+          <div class="round-order-block-title">7. Kế hoạch ra viện</div>
+          <div><strong>Ngày dự kiến ra viện: ${r.dischargePlan.date ? S.formatDateVN(r.dischargePlan.date) : "Chưa chọn ngày"}</strong></div>
+          ${r.dischargePlan.note ? `<div class="muted" style="margin-top:2px;">${esc(r.dischargePlan.note)}</div>` : ""}
+        </div>
+      `);
+    }
+
+    const headerLeft = showPatientHeader
+      ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+           ${rb ? `<span class="bed-pill">${esc(rb)}</span>` : ""}
+           <strong style="font-size:15px;cursor:pointer;" data-open-patient="${esc(r.patientId)}">${patientPrefixBadgesHtml(pt)}${esc(pt ? pt.name : "Bệnh nhân đã xóa")}</strong>
+           <span class="muted">${S.formatDateVN(r.date)} ${esc(r.time || "")}</span>
+         </div>`
+      : `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+           <strong>Ngày ${S.formatDateVN(r.date)} ${esc(r.time || "")}</strong>
+         </div>`;
+
+    return `
+      <div class="round-order-card ${r.hisEntered ? "his-entered" : ""}">
+        <div class="round-order-head">
+          ${headerLeft}
+          <div class="btn-group">
+            <button type="button" class="task-status-btn ${r.hisEntered ? "is-done" : ""}" data-toggle-round-his="${esc(r.id)}" title="Đánh dấu đã nhập y lệnh lên phần mềm bệnh viện (HIS)">${r.hisEntered ? "✓ Đã nhập HIS" : "Chưa nhập HIS"}</button>
+            <button type="button" class="btn btn-xs btn-secondary" data-edit-round="${esc(r.id)}">Sửa y lệnh</button>
+            <button type="button" class="btn btn-xs btn-outline" data-copy-round="${esc(r.id)}">Copy y lệnh</button>
+            ${showPatientHeader && pt ? `<button type="button" class="btn btn-xs btn-outline" data-start-round="${esc(pt.id)}">Khám thêm</button>` : ""}
+            <button type="button" class="icon-btn" title="Xóa lượt đi buồng này" data-delete-round="${esc(r.id)}">✕</button>
+          </div>
+        </div>
+        <div class="round-order-body">
+          ${blocks.length ? blocks.join("") : `<div class="muted">Không có nội dung chi tiết.</div>`}
+        </div>
+      </div>
+    `;
+  }
+
+  function getRoundsForDate(dateStr, hisFilter) {
+    const list = (state.db.roundLogs || []).filter((r) => r.date === dateStr);
+    const filtered =
+      hisFilter === "pending"
+        ? list.filter((r) => !r.hisEntered)
+        : hisFilter === "entered"
+        ? list.filter((r) => r.hisEntered)
+        : list;
+
+    return filtered.slice().sort((a, b) => {
+      const pa = getPatientById(a.patientId);
+      const pb = getPatientById(b.patientId);
+      const ra = pa ? normalizeRoomGroup(pa.room).key : "zzzz";
+      const rb = pb ? normalizeRoomGroup(pb.room).key : "zzzz";
+      const rCmp = ra.localeCompare(rb, "vi", { numeric: true, sensitivity: "base" });
+      if (rCmp !== 0) return rCmp;
+      const ba = pa ? String(pa.bed || "") : "";
+      const bb = pb ? String(pb.bed || "") : "";
+      const bCmp = ba.localeCompare(bb, "vi", { numeric: true, sensitivity: "base" });
+      if (bCmp !== 0) return bCmp;
+      return (b.time || "").localeCompare(a.time || "");
+    });
+  }
+
+  function renderRoundsView() {
+    const dateStr = state.roundsDate;
+    $("roundsDateInput").value = dateStr;
+
+    const allDay = getRoundsForDate(dateStr, "all");
+    const uniquePts = new Set(allDay.map((r) => r.patientId)).size;
+    const pendingHis = allDay.filter((r) => !r.hisEntered).length;
+
+    $("roundsSummaryStats").innerHTML = `Ngày <strong>${S.formatDateVN(dateStr)}</strong>: Đã đi buồng <strong>${uniquePts}/${state.db.patients.length}</strong> bệnh nhân (${allDay.length} lượt) · Chưa nhập HIS: <strong style="color:${pendingHis > 0 ? "var(--danger)" : "var(--success)"};">${pendingHis}</strong>`;
+
+    $("roundsHisFilter").querySelectorAll(".pill").forEach((p) => {
+      p.classList.toggle("active", p.dataset.hisFilter === state.roundsHisFilter);
+    });
+
+    const visible = getRoundsForDate(dateStr, state.roundsHisFilter);
+    const listEl = $("roundsOrdersList");
+    if (visible.length === 0) {
+      listEl.innerHTML = `<div class="empty-state">Chưa có y lệnh đi buồng nào phù hợp cho ngày ${S.formatDateVN(dateStr)}. Bấm <strong>“+ Đi buồng bệnh nhân”</strong> để bắt đầu ghi nhận.</div>`;
+    } else {
+      listEl.innerHTML = visible.map((r) => renderRoundOrderCardHtml(r, true)).join("");
+    }
+  }
+
+  function formatRoundAsPlainText(r) {
+    const pt = getPatientById(r.patientId);
+    const rb = pt ? formatRoomBed(pt) : "";
+    const lines = [];
+    lines.push(`=== ${pt ? pt.name : "Bệnh nhân"}${rb ? ` (${rb})` : ""} — ${S.formatDateVN(r.date)} ${r.time || ""} ===`);
+    if (r.vitals && (r.vitals.sys || r.vitals.hr || r.vitals.rr || r.vitals.spo2 || r.vitals.temp || r.vitals.note)) {
+      const vp = [];
+      if (r.vitals.sys && r.vitals.dia) vp.push(`HA ${r.vitals.sys}/${r.vitals.dia} mmHg`);
+      if (r.vitals.hr) vp.push(`Mạch ${r.vitals.hr} l/p`);
+      if (r.vitals.rr) vp.push(`NT ${r.vitals.rr} l/p`);
+      if (r.vitals.spo2) vp.push(`SpO2 ${r.vitals.spo2}%`);
+      if (r.vitals.temp) vp.push(`t° ${r.vitals.temp}°C`);
+      lines.push(`1. DHST: ${vp.join(", ")}${r.vitals.note ? ` — ${r.vitals.note}` : ""}`);
+    }
+    if (r.addedDiagnosis && r.addedDiagnosis.text) {
+      const tgt = r.addedDiagnosis.target === "primary" ? "CĐ chính" : "CĐ phụ";
+      lines.push(`2. Thêm chẩn đoán (${tgt}): ${r.addedDiagnosis.text}`);
+    }
+    if (Array.isArray(r.addedMeds) && r.addedMeds.length > 0) {
+      lines.push(`3. Thêm thuốc:`);
+      for (const m of r.addedMeds) {
+        const dStr = formatShortDatesList(m.dates);
+        lines.push(`   + ${m.medName}${m.dosage ? ` (${m.dosage})` : ""}${m.source ? ` [${m.source}]` : ""}${dStr ? ` [Ngày: ${dStr}]` : ""}${m.reason ? ` — Lý do: ${m.reason}` : ""}`);
+      }
+    }
+    if (Array.isArray(r.removedMeds) && r.removedMeds.length > 0) {
+      lines.push(`4. Thu hồi:`);
+      for (const m of r.removedMeds) {
+        const dStr = formatShortDatesList(m.dates);
+        lines.push(`   - ${m.medName}${m.quantity ? ` (SL: ${m.quantity})` : ""}${dStr ? ` [Ngày: ${dStr}]` : ""}${m.reason ? ` — Lý do: ${m.reason}` : ""}`);
+      }
+    }
+    if (r.labs && r.labs.trim()) lines.push(`5. Thêm Xét nghiệm - CLS${r.labsDate ? ` (Ngày ${S.formatDateVN(r.labsDate)})` : ""}: ${r.labs.trim()}`);
+    if (r.consult && r.consult.trim()) lines.push(`6. Hội chẩn: ${r.consult.trim()}`);
+    if (r.dischargePlan && r.dischargePlan.planned) {
+      lines.push(`7. Kế hoạch ra viện: Ngày ${r.dischargePlan.date ? S.formatDateVN(r.dischargePlan.date) : "Chưa chọn"}${r.dischargePlan.note ? ` — ${r.dischargePlan.note}` : ""}`);
+    }
+    return lines.join("\n");
+  }
+
+  function copyTextToClipboard(text, successMsg) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(
+        () => showToast(successMsg),
+        () => fallbackCopy(text, successMsg)
+      );
+    } else {
+      fallbackCopy(text, successMsg);
+    }
+  }
+
+  function fallbackCopy(text, successMsg) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand("copy");
+      showToast(successMsg);
+    } catch (_) {
+      alert("Không thể copy tự động. Hãy sao chép từ file xuất ra.");
+    } finally {
+      document.body.removeChild(ta);
+    }
+  }
+
+  function buildRoundsExportHtml(rounds, forWordDoc) {
+    const dateStr = state.roundsDate;
+    const shiftAuthor = localStorage.getItem(SHIFT_AUTHOR_KEY) || "Bác sĩ điều trị";
+    const rowsHtml = rounds
+      .map((r, idx) => {
+        const pt = getPatientById(r.patientId);
+        const rb = pt ? formatRoomBed(pt) : "—";
+        const vp = [];
+        if (r.vitals) {
+          if (r.vitals.sys && r.vitals.dia) vp.push(`HA ${r.vitals.sys}/${r.vitals.dia}`);
+          if (r.vitals.hr) vp.push(`M ${r.vitals.hr}`);
+          if (r.vitals.rr) vp.push(`NT ${r.vitals.rr}`);
+          if (r.vitals.spo2) vp.push(`SpO2 ${r.vitals.spo2}%`);
+          if (r.vitals.temp) vp.push(`${r.vitals.temp}°C`);
+        }
+        const vitalsStr = `${vp.join(", ")}${r.vitals && r.vitals.note ? `<br/><small>${esc(r.vitals.note)}</small>` : ""}` || "—";
+        const diagStr = r.addedDiagnosis && r.addedDiagnosis.text ? esc(r.addedDiagnosis.text) : "—";
+        const addStr =
+          Array.isArray(r.addedMeds) && r.addedMeds.length
+            ? r.addedMeds
+                .map((m) => {
+                  const dStr = formatShortDatesList(m.dates);
+                  return `+ <strong>${esc(m.medName)}</strong>${m.dosage ? ` (${esc(m.dosage)})` : ""}${m.source ? ` [${esc(m.source)}]` : ""}${dStr ? ` [Ngày: ${esc(dStr)}]` : ""}${m.reason ? ` - ${esc(m.reason)}` : ""}`;
+                })
+                .join("<br/>")
+            : "—";
+        const remStr =
+          Array.isArray(r.removedMeds) && r.removedMeds.length
+            ? r.removedMeds
+                .map((m) => {
+                  const dStr = formatShortDatesList(m.dates);
+                  return `− <strong>${esc(m.medName)}</strong>${m.quantity ? ` (${esc(m.quantity)})` : ""}${dStr ? ` [Ngày: ${esc(dStr)}]` : ""}${m.reason ? ` — ${esc(m.reason)}` : ""}`;
+                })
+                .join("<br/>")
+            : "—";
+        const labsConsult = [];
+        if (r.labs && r.labs.trim()) labsConsult.push(`<strong>XN/CLS${r.labsDate ? ` (${S.formatDateVN(r.labsDate)})` : ""}:</strong> ${esc(r.labs)}`);
+        if (r.consult && r.consult.trim()) labsConsult.push(`<strong>Hội chẩn:</strong> ${esc(r.consult)}`);
+        const rvStr =
+          r.dischargePlan && r.dischargePlan.planned
+            ? `<strong>${r.dischargePlan.date ? S.formatDateVN(r.dischargePlan.date) : "Dự kiến"}</strong>${r.dischargePlan.note ? `<br/><small>${esc(r.dischargePlan.note)}</small>` : ""}`
+            : "—";
+
+        return `<tr>
+          <td style="text-align:center;">${idx + 1}</td>
+          <td><strong>${esc(pt ? pt.name : "—")}</strong><br/><small>${esc(rb)} · ${esc(r.time || "")}</small></td>
+          <td>${vitalsStr}</td>
+          <td>${diagStr}</td>
+          <td>${addStr}</td>
+          <td>${remStr}</td>
+          <td>${labsConsult.join("<br/>") || "—"}</td>
+          <td>${rvStr}</td>
+          <td style="text-align:center;">${r.hisEntered ? "☑" : "☐"}</td>
+        </tr>`;
+      })
+      .join("");
+
+    if (forWordDoc) {
+      return `
+        <h1>Bảng Tổng Hợp Y Lệnh Đi Buồng (Nhập Phần Mềm Bệnh Viện)</h1>
+        <div class="meta">Ngày đi buồng: <strong>${S.formatDateVN(dateStr)}</strong> &nbsp;|&nbsp; Bác sĩ: <strong>${esc(shiftAuthor)}</strong> &nbsp;|&nbsp; Tổng số lượt: <strong>${rounds.length}</strong></div>
+        <table>
+          <thead>
+            <tr>
+              <th style="width:28px;">STT</th>
+              <th style="width:115px;">Bệnh nhân / Phòng</th>
+              <th style="width:115px;">1. DHST</th>
+              <th style="width:95px;">2. Thêm CĐ</th>
+              <th>3. Thêm thuốc</th>
+              <th>4. Thu hồi</th>
+              <th>5-6. XN/CLS &amp; Hội chẩn</th>
+              <th style="width:85px;">7. KH Ra viện</th>
+              <th style="width:36px;">HIS</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      `;
+    }
+
+    return `
+      <div class="print-sheet">
+        <div class="print-header">
+          <div>
+            <div class="print-title">Bảng Tổng Hợp Y Lệnh Đi Buồng</div>
+            <div class="print-meta">Ngày: <strong>${S.formatDateVN(dateStr)}</strong> · Tổng cộng: <strong>${rounds.length} lượt khám</strong> · Dùng đối chiếu nhập phần mềm BV (HIS)</div>
+          </div>
+          <div class="print-meta">In lúc: ${S.formatDateVN(S.formatDateISO(new Date()))} ${S.formatTimeHM(new Date())}</div>
+        </div>
+        <div class="print-section">
+          <table class="print-table">
+            <thead>
+              <tr>
+                <th style="width:26px;">STT</th>
+                <th style="width:110px;">Bệnh nhân</th>
+                <th style="width:110px;">1. DHST</th>
+                <th style="width:90px;">2. Thêm CĐ</th>
+                <th>3. Thêm thuốc</th>
+                <th>4. Thu hồi</th>
+                <th>5-6. XN/CLS &amp; Hội chẩn</th>
+                <th style="width:80px;">7. Ra viện</th>
+                <th style="width:34px;">HIS</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  function exportRoundsDoc() {
+    const rounds = getRoundsForDate(state.roundsDate, state.roundsHisFilter);
+    if (rounds.length === 0) {
+      showToast("Không có y lệnh đi buồng nào để xuất.");
+      return;
+    }
+    S.downloadDoc(`YLenhDiBuong_${state.roundsDate}.doc`, buildRoundsExportHtml(rounds, true), `Y Lệnh Đi Buồng ${S.formatDateVN(state.roundsDate)}`);
+    showToast(`Đã xuất file Y lệnh đi buồng (${rounds.length} lượt) dạng Word (.doc).`);
+  }
+
+  function printRoundsSheet() {
+    const rounds = getRoundsForDate(state.roundsDate, state.roundsHisFilter);
+    if (rounds.length === 0) {
+      showToast("Không có y lệnh đi buồng nào để in / lưu PDF.");
+      return;
+    }
+    $("printSheetArea").innerHTML = buildRoundsExportHtml(rounds, false);
+    window.print();
+  }
+
+  function exportRoundsCsv() {
+    const rounds = getRoundsForDate(state.roundsDate, state.roundsHisFilter);
+    if (rounds.length === 0) {
+      showToast("Không có y lệnh đi buồng nào để xuất CSV.");
+      return;
+    }
+    const headers = ["STT", "Ngày", "Giờ", "Phòng / Giường", "Bệnh nhân", "1. DHST", "2. Thêm chẩn đoán", "3. Thêm thuốc", "4. Thu hồi", "5. Thêm Xét nghiệm - CLS", "6. Hội chẩn", "7. Kế hoạch ra viện", "Đã nhập HIS"];
+    const rows = rounds.map((r, idx) => {
+      const pt = getPatientById(r.patientId);
+      const vp = [];
+      if (r.vitals) {
+        if (r.vitals.sys && r.vitals.dia) vp.push(`HA ${r.vitals.sys}/${r.vitals.dia}`);
+        if (r.vitals.hr) vp.push(`Mạch ${r.vitals.hr}`);
+        if (r.vitals.rr) vp.push(`NT ${r.vitals.rr}`);
+        if (r.vitals.spo2) vp.push(`SpO2 ${r.vitals.spo2}%`);
+        if (r.vitals.temp) vp.push(`${r.vitals.temp}°C`);
+        if (r.vitals.note) vp.push(r.vitals.note);
+      }
+      const addStr = (r.addedMeds || [])
+        .map((m) => {
+          const dStr = formatShortDatesList(m.dates);
+          return `${m.medName}${m.dosage ? ` (${m.dosage})` : ""}${m.source ? ` [${m.source}]` : ""}${dStr ? ` [Ngày: ${dStr}]` : ""}${m.reason ? ` - ${m.reason}` : ""}`;
+        })
+        .join("; ");
+      const remStr = (r.removedMeds || [])
+        .map((m) => {
+          const dStr = formatShortDatesList(m.dates);
+          return `${m.medName}${m.quantity ? ` (SL: ${m.quantity})` : ""}${dStr ? ` [Ngày: ${dStr}]` : ""}${m.reason ? ` - ${m.reason}` : ""}`;
+        })
+        .join("; ");
+      const labsStr = r.labs ? `${r.labsDate ? `[${S.formatDateVN(r.labsDate)}] ` : ""}${r.labs}` : "";
+      const rvStr = r.dischargePlan && r.dischargePlan.planned ? `${r.dischargePlan.date || "Dự kiến"}${r.dischargePlan.note ? ` - ${r.dischargePlan.note}` : ""}` : "";
+      return [idx + 1, r.date, r.time || "", pt ? formatRoomBed(pt) : "", pt ? pt.name : "—", vp.join(", "), r.addedDiagnosis ? r.addedDiagnosis.text || "" : "", addStr, remStr, labsStr, r.consult || "", rvStr, r.hisEntered ? "Đã nhập" : "Chưa nhập"];
+    });
+    S.downloadCsv(`YLenhDiBuong_${state.roundsDate}.csv`, headers, rows);
+    showToast(`Đã xuất file CSV Y lệnh đi buồng (${rounds.length} lượt).`);
+  }
+
+  // ROUNDING MODAL HELPERS
+  function buildMultiDateStripHtml(labelText, preselectedDates) {
+    const chosen = Array.isArray(preselectedDates) ? preselectedDates.slice().sort() : [];
+    const pillsHtml = chosen
+      .map((iso) => {
+        const parts = String(iso).split("-");
+        const shortLbl = parts.length === 3 ? `${parts[2]}/${parts[1]}` : iso;
+        return `<button type="button" class="date-pill-btn active" data-remove-med-date="${esc(iso)}" title="Bấm để bỏ ngày này">${esc(shortLbl)} ×</button>`;
+      })
+      .join("");
+
+    return `
+      <div class="round-date-strip">
+        <span class="round-date-label">${esc(labelText)}:</span>
+        <input type="date" class="round-extra-date-input" title="Chọn ngày (có thể chọn nhiều ngày liên tiếp)" />
+        <span class="round-date-pills" style="display:inline-flex;gap:5px;flex-wrap:wrap;">${pillsHtml}</span>
+      </div>
+    `;
+  }
+
+  function getSelectedDatesFromRow(rowEl) {
+    const pills = Array.from(rowEl.querySelectorAll("[data-remove-med-date]"))
+      .map((b) => b.dataset.removeMedDate)
+      .filter(Boolean);
+    const inputVal = rowEl.querySelector(".round-extra-date-input") ? rowEl.querySelector(".round-extra-date-input").value : "";
+    if (inputVal && !pills.includes(inputVal)) pills.push(inputVal);
+    return pills.sort();
+  }
+
+  function addRoundAddedMedRow(prefill) {
+    const srcStr = prefill && prefill.source ? String(prefill.source) : "";
+    const isTuTruc = /tủ trực/i.test(srcStr);
+    const isLinh = /lĩnh/i.test(srcStr);
+    const row = document.createElement("div");
+    row.className = "round-med-row";
+    row.innerHTML = `
+      <div class="round-med-row-top">
+        <input type="text" class="rm-name" placeholder="Tên thuốc (VD: Amlor 5mg)" value="${esc(prefill && prefill.medName ? prefill.medName : "")}" />
+        <input type="text" class="rm-dosage" placeholder="Số viên (VD: 1 viên)" value="${esc(prefill && prefill.dosage ? prefill.dosage : "")}" />
+        <div class="round-src-checks">
+          <label><input type="checkbox" class="rm-tutruc" ${isTuTruc ? "checked" : ""} /> Tủ trực</label>
+          <label><input type="checkbox" class="rm-linh" ${isLinh ? "checked" : ""} /> Lĩnh</label>
+        </div>
+        <input type="text" class="rm-reason" placeholder="Lý do (VD: Phối hợp)" value="${esc(prefill && prefill.reason ? prefill.reason : "")}" />
+        <button type="button" class="icon-btn" data-remove-round-row title="Xóa dòng">✕</button>
+      </div>
+      ${buildMultiDateStripHtml("Ngày chỉ định", prefill && prefill.dates ? prefill.dates : [])}
+    `;
+    $("roundAddedMedsRows").appendChild(row);
+  }
+
+  function addRoundRemovedMedRow(medName, quantity, reason, dates) {
+    const row = document.createElement("div");
+    row.className = "round-remove-row";
+    row.innerHTML = `
+      <div class="round-remove-row-top">
+        <input type="text" class="rr-name" placeholder="Tên thuốc thu hồi" value="${esc(medName || "")}" />
+        <input type="text" class="rr-qty" placeholder="Số lượng (VD: 1 viên)" value="${esc(quantity || "")}" />
+        <input type="text" class="rr-reason" placeholder="Lý do thu hồi (VD: Tác dụng phụ, Hết liệu trình)" value="${esc(reason || "")}" />
+        <button type="button" class="icon-btn" data-remove-round-row title="Xóa dòng">✕</button>
+      </div>
+      ${buildMultiDateStripHtml("Ngày thu hồi", dates || [])}
+    `;
+    $("roundRemovedMedsRows").appendChild(row);
+  }
+
+  function refreshRoundPatientContext() {
+    const pid = $("roundPatientSelect").value;
+    const pt = getPatientById(pid);
+    const strip = $("roundPatientSummaryStrip");
+    if (!pt) {
+      strip.innerHTML = "";
+      return;
+    }
+
+    const activeMeds = S.computePatientMedications(state.db.medEvents, pt.id).active;
+    const rb = formatRoomBed(pt);
+    const hasAllergy = pt.allergy && pt.allergy.trim() && !/^không/i.test(pt.allergy.trim());
+    strip.innerHTML = `
+      <div><strong>${esc(pt.name)}</strong>${rb ? ` (${esc(rb)})` : ""} · ${esc(pt.gender || "")}${pt.birthYear ? ` · ${esc(getAgeDisplay(pt.birthYear))}` : ""}</div>
+      <div><strong>CĐ chính:</strong> ${esc(pt.diagnosis || "—")}${pt.secondaryDiagnosis ? ` · <strong>CĐ phụ:</strong> ${esc(pt.secondaryDiagnosis)}` : ""}</div>
+      <div><strong>Đơn hiện tại (${activeMeds.length}):</strong> ${activeMeds.length ? activeMeds.map((m) => esc(m.medName)).join(", ") : "Chưa có"}${hasAllergy ? ` · <strong style="color:var(--danger);">Dị ứng: ${esc(pt.allergy)}</strong>` : ""}</div>
+    `;
+
+    const dcHint = $("roundCurrentDischargeHint");
+    const clearDcBtn = $("btnClearCurrentDischargePlan");
+    if (pt.plannedDischargeDate) {
+      dcHint.innerHTML = `Hiện đang dự kiến ra viện ngày <strong>${S.formatDateVN(pt.plannedDischargeDate)}</strong>${pt.dischargeNote ? ` (${esc(pt.dischargeNote)})` : ""}. Nếu tích chọn ngày mới bên dưới, hệ thống sẽ tự động xóa ngày cũ và thay bằng thông tin mới.`;
+      dcHint.classList.remove("hidden");
+      clearDcBtn.classList.remove("hidden");
+    } else {
+      dcHint.classList.add("hidden");
+      clearDcBtn.classList.add("hidden");
+    }
+  }
+
+  function resetRoundFormFields(patientId) {
+    const ordered = getPatientsSortedByWard();
+    const targetId = patientId || state.selectedPatientId || (ordered[0] ? ordered[0].id : "");
+    const sel = $("roundPatientSelect");
+    sel.innerHTML = ordered
+      .map((p) => {
+        const rb = formatRoomBed(p);
+        return `<option value="${esc(p.id)}" ${p.id === targetId ? "selected" : ""}>${rb ? `[${esc(rb)}] ` : ""}${esc(p.name)}</option>`;
+      })
+      .join("");
+
+    const now = new Date();
+    $("roundDateInput").value = S.formatDateISO(now);
+    $("roundTimeInput").value = S.formatTimeHM(now);
+    $("roundSysInput").value = "";
+    $("roundDiaInput").value = "";
+    $("roundHrInput").value = "";
+    $("roundRrInput").value = "";
+    $("roundSpo2Input").value = "";
+    $("roundTempInput").value = "";
+    $("roundVitalsNoteInput").value = "";
+    $("roundDiagTarget").value = "secondary";
+    $("roundDiagInput").value = "";
+    $("roundAddedMedsRows").innerHTML = "";
+    addRoundAddedMedRow();
+    $("roundRemovedMedsRows").innerHTML = "";
+    $("roundLabsInput").value = "";
+    $("roundLabsDateInput").value = S.formatDateISO(now);
+    $("roundConsultInput").value = "";
+    $("roundDischargeCheck").checked = false;
+    $("roundDischargeDetails").classList.add("hidden");
+    $("roundDischargeDateInput").value = "";
+    $("roundDischargeNoteInput").value = "";
+
+    refreshRoundPatientContext();
+  }
+
+  function openRoundModal(patientId) {
+    if (state.db.patients.length === 0) {
+      showToast("Vui lòng thêm ít nhất 1 bệnh nhân trước khi đi buồng.");
+      openPatientModal(null);
+      return;
+    }
+    $("roundEditIdInput").value = "";
+    $("roundModalTitle").textContent = "Phiếu Đi Buồng & Ghi Y Lệnh";
+    $("btnSaveRound").textContent = "Lưu phiếu đi buồng";
+    $("btnSaveRoundAndNext").classList.remove("hidden");
+    resetRoundFormFields(patientId);
+    openModal("roundModal");
+    $("roundSysInput").focus();
+  }
+
+  function openRoundModalForEdit(roundId) {
+    const rd = (state.db.roundLogs || []).find((x) => x.id === roundId);
+    if (!rd) return;
+
+    resetRoundFormFields(rd.patientId);
+    $("roundEditIdInput").value = rd.id;
+    $("roundModalTitle").textContent = "Chỉnh sửa Phiếu Đi Buồng & Y Lệnh";
+    $("btnSaveRound").textContent = "Lưu thay đổi";
+    $("btnSaveRoundAndNext").classList.add("hidden");
+
+    $("roundDateInput").value = rd.date || S.formatDateISO(new Date());
+    $("roundTimeInput").value = rd.time || "";
+
+    // 1. DHST
+    if (rd.vitals) {
+      $("roundSysInput").value = rd.vitals.sys != null ? rd.vitals.sys : "";
+      $("roundDiaInput").value = rd.vitals.dia != null ? rd.vitals.dia : "";
+      $("roundHrInput").value = rd.vitals.hr != null ? rd.vitals.hr : "";
+      $("roundRrInput").value = rd.vitals.rr != null ? rd.vitals.rr : "";
+      $("roundSpo2Input").value = rd.vitals.spo2 != null ? rd.vitals.spo2 : "";
+      $("roundTempInput").value = rd.vitals.temp != null ? rd.vitals.temp : "";
+      $("roundVitalsNoteInput").value = rd.vitals.note || "";
+    }
+
+    // 2. Thêm chẩn đoán
+    if (rd.addedDiagnosis && rd.addedDiagnosis.text) {
+      $("roundDiagTarget").value = rd.addedDiagnosis.target || "secondary";
+      $("roundDiagInput").value = rd.addedDiagnosis.text;
+    }
+
+    // 3. Thêm thuốc
+    $("roundAddedMedsRows").innerHTML = "";
+    if (Array.isArray(rd.addedMeds) && rd.addedMeds.length > 0) {
+      for (const m of rd.addedMeds) addRoundAddedMedRow(m);
+    } else {
+      addRoundAddedMedRow();
+    }
+
+    // 4. Thu hồi
+    $("roundRemovedMedsRows").innerHTML = "";
+    if (Array.isArray(rd.removedMeds) && rd.removedMeds.length > 0) {
+      for (const m of rd.removedMeds) addRoundRemovedMedRow(m.medName, m.quantity || "", m.reason || "", m.dates || []);
+    }
+
+    // 5. XN/CLS & 6. Hội chẩn
+    $("roundLabsInput").value = rd.labs || "";
+    $("roundLabsDateInput").value = rd.labsDate || rd.date || S.formatDateISO(new Date());
+    $("roundConsultInput").value = rd.consult || "";
+
+    // 7. Kế hoạch ra viện
+    const planned = Boolean(rd.dischargePlan && rd.dischargePlan.planned);
+    $("roundDischargeCheck").checked = planned;
+    $("roundDischargeDetails").classList.toggle("hidden", !planned);
+    $("roundDischargeDateInput").value = planned ? rd.dischargePlan.date || "" : "";
+    $("roundDischargeNoteInput").value = planned ? rd.dischargePlan.note || "" : "";
+
+    refreshRoundPatientContext();
+    openModal("roundModal");
+  }
+
+  function saveCurrentRound(moveToNextPatient) {
+    const editingId = $("roundEditIdInput").value.trim();
+    const isEdit = Boolean(editingId);
+    const pid = $("roundPatientSelect").value;
+    const pt = getPatientById(pid);
+    if (!pt) return;
+
+    const date = $("roundDateInput").value || S.formatDateISO(new Date());
+    const time = $("roundTimeInput").value || S.formatTimeHM(new Date());
+
+    // 1. DHST
+    const sys = $("roundSysInput").value ? Number($("roundSysInput").value) : null;
+    const dia = $("roundDiaInput").value ? Number($("roundDiaInput").value) : null;
+    const hr = $("roundHrInput").value ? Number($("roundHrInput").value) : null;
+    const rr = $("roundRrInput").value ? Number($("roundRrInput").value) : null;
+    const spo2 = $("roundSpo2Input").value ? Number($("roundSpo2Input").value) : null;
+    const temp = $("roundTempInput").value ? Number($("roundTempInput").value) : null;
+    const vNote = $("roundVitalsNoteInput").value.trim();
+    const hasVitals = Boolean(sys || dia || hr || rr || spo2 || temp || vNote);
+
+    // 2. Thêm chẩn đoán
+    const diagTarget = $("roundDiagTarget").value;
+    const diagText = $("roundDiagInput").value.trim();
+
+    // 3. Thêm thuốc
+    const addedMeds = [];
+    $("roundAddedMedsRows")
+      .querySelectorAll(".round-med-row")
+      .forEach((row) => {
+        const medName = row.querySelector(".rm-name").value.trim();
+        if (!medName) return;
+        const dosage = row.querySelector(".rm-dosage").value.trim();
+        const reason = row.querySelector(".rm-reason").value.trim();
+        const srcs = [];
+        if (row.querySelector(".rm-tutruc").checked) srcs.push("Tủ trực");
+        if (row.querySelector(".rm-linh").checked) srcs.push("Lĩnh");
+        const dates = getSelectedDatesFromRow(row);
+        addedMeds.push({ medName, dosage, source: srcs.join(" + "), reason, dates: dates.length ? dates : [date] });
+      });
+
+    // 4. Thu hồi
+    const removedMeds = [];
+    $("roundRemovedMedsRows")
+      .querySelectorAll(".round-remove-row")
+      .forEach((row) => {
+        const medName = row.querySelector(".rr-name").value.trim();
+        if (!medName) return;
+        const quantity = row.querySelector(".rr-qty").value.trim();
+        const reason = row.querySelector(".rr-reason").value.trim();
+        const dates = getSelectedDatesFromRow(row);
+        removedMeds.push({ medName, quantity, reason, dates: dates.length ? dates : [date] });
+      });
+
+    // 5. XN/CLS & 6. Hội chẩn
+    const labs = $("roundLabsInput").value.trim();
+    const labsDate = labs ? $("roundLabsDateInput").value || date : "";
+    const consult = $("roundConsultInput").value.trim();
+
+    // 7. Kế hoạch ra viện
+    const dischargePlanned = $("roundDischargeCheck").checked;
+    const dischargeDate = dischargePlanned ? $("roundDischargeDateInput").value : "";
+    const dischargeNote = dischargePlanned ? $("roundDischargeNoteInput").value.trim() : "";
+
+    if (!hasVitals && !diagText && addedMeds.length === 0 && removedMeds.length === 0 && !labs && !consult && !dischargePlanned) {
+      showToast("Vui lòng nhập ít nhất 1 mục y lệnh trước khi lưu.");
+      return;
+    }
+
+    state.db.roundLogs = state.db.roundLogs || [];
+    const existingRound = isEdit ? state.db.roundLogs.find((x) => x.id === editingId) : null;
+    const roundId = existingRound ? existingRound.id : S.generateId("rd");
+    const prevDiagText = existingRound && existingRound.addedDiagnosis ? existingRound.addedDiagnosis.text || "" : "";
+    const prevPlanned = Boolean(existingRound && existingRound.dischargePlan && existingRound.dischargePlan.planned);
+
+    const updatedPayload = {
+      id: roundId,
+      patientId: pt.id,
+      date,
+      time,
+      vitals: hasVitals ? { sys, dia, hr, rr, spo2, temp, note: vNote } : null,
+      addedDiagnosis: diagText ? { target: diagTarget, text: diagText } : null,
+      addedMeds,
+      removedMeds,
+      labs,
+      labsDate,
+      consult,
+      dischargePlan: { planned: dischargePlanned, date: dischargeDate, note: dischargeNote },
+      hisEntered: existingRound ? Boolean(existingRound.hisEntered) : false,
+      createdAt: existingRound ? existingRound.createdAt : new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (existingRound) {
+      Object.assign(existingRound, updatedPayload);
+      // Replace previously auto-synced vitals & medEvents belonging to this roundId so edits never create duplicates
+      state.db.vitals = state.db.vitals.filter((v) => v.roundId !== roundId);
+      state.db.medEvents = state.db.medEvents.filter((m) => m.roundId !== roundId);
+    } else {
+      state.db.roundLogs.push(updatedPayload);
+    }
+
+    // Auto-sync into patient's core records (tagged with roundId)
+    if (sys && dia && hr) {
+      state.db.vitals.push({
+        id: S.generateId("vt"),
+        roundId,
+        patientId: pt.id,
+        date,
+        time,
+        session: S.guessSession(time),
+        sys,
+        dia,
+        hr,
+        rr,
+        spo2,
+        temp,
+        note: vNote,
+      });
+    }
+
+    if (diagText && diagText !== prevDiagText) {
+      const appendUniqueDiag = (existingStr, newStr) => {
+        const items = String(existingStr || "")
+          .split(";")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const normSet = new Set(items.map((s) => s.toLowerCase()));
+        for (const part of String(newStr).split(";").map((s) => s.trim()).filter(Boolean)) {
+          if (!normSet.has(part.toLowerCase())) {
+            items.push(part);
+            normSet.add(part.toLowerCase());
+          }
+        }
+        return items.join("; ");
+      };
+      if (diagTarget === "primary") {
+        pt.diagnosis = appendUniqueDiag(pt.diagnosis, diagText);
+      } else {
+        pt.secondaryDiagnosis = appendUniqueDiag(pt.secondaryDiagnosis, diagText);
+      }
+    }
+
+    for (const m of addedMeds) {
+      const dNote = m.dates && m.dates.length ? `Ngày chỉ định: ${formatShortDatesList(m.dates)}` : "";
+      state.db.medEvents.push({
+        id: S.generateId("md"),
+        roundId,
+        patientId: pt.id,
+        action: "ADD",
+        medName: m.medName,
+        dosage: m.dosage,
+        source: m.source,
+        date,
+        time,
+        reason: m.reason || "Chỉ định khi đi buồng",
+        note: dNote,
+        createdAt: new Date().toISOString(),
+      });
+    }
+
+    for (const m of removedMeds) {
+      const dNote = m.dates && m.dates.length ? `Ngày thu hồi: ${formatShortDatesList(m.dates)}` : "";
+      state.db.medEvents.push({
+        id: S.generateId("md"),
+        roundId,
+        patientId: pt.id,
+        action: "WITHDRAW",
+        medName: m.medName,
+        dosage: m.quantity || "",
+        source: "",
+        date,
+        time,
+        reason: m.reason || "Ngưng thuốc khi đi buồng",
+        note: dNote,
+        createdAt: new Date().toISOString(),
+      });
+    }
+
+    if (dischargePlanned) {
+      // Remove any old planned discharge date from earlier round logs of this patient so only the new plan remains
+      for (const r of state.db.roundLogs) {
+        if (r.patientId === pt.id && r.id !== roundId && r.dischargePlan && r.dischargePlan.planned) {
+          r.dischargePlan = { planned: false, date: "", note: "" };
+        }
+      }
+      pt.plannedDischargeDate = dischargeDate || date;
+      pt.dischargeNote = dischargeNote;
+    } else if (existingRound && prevPlanned) {
+      pt.plannedDischargeDate = "";
+      pt.dischargeNote = "";
+    }
+
+    state.db.meta.isSampleData = false;
+    state.roundsDate = date;
+    saveDb();
+    renderAll();
+
+    if (!isEdit && moveToNextPatient) {
+      const ordered = getPatientsSortedByWard();
+      const idx = ordered.findIndex((x) => x.id === pt.id);
+      const nextPt = idx >= 0 && idx + 1 < ordered.length ? ordered[idx + 1] : null;
+      if (nextPt) {
+        showToast(`Đã lưu y lệnh ${pt.name} → chuyển sang ${nextPt.name}`);
+        resetRoundFormFields(nextPt.id);
+        $("roundSysInput").focus();
+        return;
+      }
+      closeModal("roundModal");
+      showToast(`Đã lưu y lệnh ${pt.name} (đã hết danh sách bệnh nhân).`);
+      return;
+    }
+
+    closeModal("roundModal");
+    showToast(isEdit ? `Đã cập nhật y lệnh đi buồng cho ${pt.name}.` : `Đã lưu phiếu đi buồng cho ${pt.name}.`);
+  }
+
+  // VIEW 4: DAILY HANDOVER & TASKS
+  function renderHandover() {
+    const dateStr = state.handoverDate;
+    $("handoverDateInput").value = dateStr;
+
+    const savedShift = localStorage.getItem(SHIFT_AUTHOR_KEY) || "";
+    if (!$("handoverShiftInput").value && savedShift) {
+      $("handoverShiftInput").value = savedShift;
+    }
+
+    // 0. Nutrition due on handover date
+    renderNutritionReminderList($("handoverNutritionDue"), dateStr, true);
+
+    // 1. Tasks for selected date (with category filter & multi-selection for consolidated handover export)
+    const allDayTasks = state.db.tasks
+      .filter((t) => t.date === dateStr)
+      .slice()
+      .sort((a, b) => Number(a.done) - Number(b.done) || priorityRank(b.priority) - priorityRank(a.priority));
+
+    // On first visit to a date, pre-select all pending tasks for convenient 1-click export
+    if (state.handoverInitDate !== dateStr) {
+      state.handoverInitDate = dateStr;
+      state.selectedTaskIds = new Set(allDayTasks.filter((t) => !t.done).map((t) => t.id));
+    } else {
+      // Prune deleted task IDs
+      const validIds = new Set(allDayTasks.map((t) => t.id));
+      for (const id of Array.from(state.selectedTaskIds)) {
+        if (!validIds.has(id)) state.selectedTaskIds.delete(id);
+      }
+    }
+
+    const getTaskCategories = (t) =>
+      Array.isArray(t.categories) && t.categories.length > 0
+        ? t.categories
+        : t.category
+        ? String(t.category).split(",").map((s) => s.trim()).filter(Boolean)
+        : ["Công việc"];
+
+    // Build category filter pills
+    const catCounts = new Map();
+    for (const t of allDayTasks) {
+      for (const c of getTaskCategories(t)) {
+        catCounts.set(c, (catCounts.get(c) || 0) + 1);
+      }
+    }
+    const catFilterEl = $("handoverCatFilter");
+    if (catCounts.size > 0) {
+      if (state.handoverCatFilter !== "all" && !catCounts.has(state.handoverCatFilter)) {
+        state.handoverCatFilter = "all";
+      }
+      catFilterEl.innerHTML =
+        `<button type="button" class="pill ${state.handoverCatFilter === "all" ? "active" : ""}" data-handover-cat="all">Tất cả (${allDayTasks.length})</button>` +
+        Array.from(catCounts.entries())
+          .map(
+            ([cat, cnt]) =>
+              `<button type="button" class="pill ${state.handoverCatFilter === cat ? "active" : ""}" data-handover-cat="${esc(cat)}">${esc(cat)} (${cnt})</button>`
+          )
+          .join("");
+    } else {
+      catFilterEl.innerHTML = "";
+    }
+
+    const visibleTasks =
+      state.handoverCatFilter === "all"
+        ? allDayTasks
+        : allDayTasks.filter((t) => getTaskCategories(t).includes(state.handoverCatFilter));
+
+    $("selectedHandoverCount").textContent = `Đã chọn: ${state.selectedTaskIds.size}/${allDayTasks.length}`;
+
+    const tasksEl = $("handoverTasksList");
+    if (visibleTasks.length === 0) {
+      tasksEl.innerHTML = `<div class="empty-state">Chưa có công việc hoặc dặn dò bàn giao nào phù hợp cho ngày ${S.formatDateVN(dateStr)}.</div>`;
+    } else {
+      tasksEl.innerHTML = visibleTasks
+        .map((t) => {
+          const pt = t.patientId ? getPatientById(t.patientId) : null;
+          const rb = pt ? formatRoomBed(pt) : "";
+          const prioBadge =
+            t.priority === "urgent"
+              ? `<span class="badge badge-danger">Khẩn</span>`
+              : t.priority === "high"
+              ? `<span class="badge badge-warning">Ưu tiên cao</span>`
+              : "";
+          const cats = getTaskCategories(t);
+          const catBadgesHtml = cats.map((c) => `<span class="badge badge-info">${esc(c)}</span>`).join("");
+          const isSelected = state.selectedTaskIds.has(t.id);
+          return `
+            <div class="task-item ${t.done ? "done" : ""} ${isSelected ? "selected" : ""}">
+              <input type="checkbox" ${isSelected ? "checked" : ""} data-select-task="${esc(t.id)}" title="Chọn đưa vào file bàn giao chung" />
+              <div class="task-body">
+                <div class="task-text">${esc(t.title)}</div>
+                <div class="task-meta">
+                  ${catBadgesHtml}
+                  ${prioBadge}
+                  ${pt ? `<span class="badge badge-neutral" style="cursor:pointer;" data-open-patient="${esc(pt.id)}">${esc(pt.name)}${rb ? ` (${esc(rb)})` : ""}</span>` : ""}
+                </div>
+              </div>
+              <div class="task-actions-col">
+                <button type="button" class="task-status-btn ${t.done ? "is-done" : ""}" data-toggle-task-done="${esc(t.id)}" title="Đánh dấu đã hoàn thành / chưa xong">${t.done ? "✓ Đã xong" : "Chưa xong"}</button>
+                <button class="icon-btn" title="Xóa công việc" data-delete-task="${esc(t.id)}">✕</button>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    // 2. Added & Withdrawn Meds on selected date
+    const dayMeds = state.db.medEvents
+      .filter((e) => e.date === dateStr)
+      .slice()
+      .sort((a, b) => (a.time || "").localeCompare(b.time || ""));
+    const added = dayMeds.filter((e) => e.action === "ADD");
+    const withdrawn = dayMeds.filter((e) => e.action === "WITHDRAW");
+
+    $("handoverAddedMeds").innerHTML =
+      added.length === 0
+        ? `<div class="muted">Không có thuốc mới thêm trong ngày ${S.formatDateVN(dateStr)}.</div>`
+        : added
+            .map((e) => {
+              const pt = getPatientById(e.patientId);
+              return `
+                <div class="timeline-item type-ADD">
+                  <div>
+                    <div><strong>${esc(pt ? pt.name : "—")}</strong> — <span style="color:var(--success);font-weight:700;">${esc(e.medName)}</span> ${e.dosage ? `(${esc(e.dosage)})` : ""} ${e.source ? `<span class="badge badge-info">${esc(e.source)}</span>` : ""}</div>
+                    <div class="med-meta">${esc(e.time || "--:--")}${e.reason ? ` · <strong>Lý do:</strong> ${esc(e.reason)}` : ""}</div>
+                    ${e.note ? `<div class="med-meta">Ghi chú: ${esc(e.note)}</div>` : ""}
+                  </div>
+                </div>
+              `;
+            })
+            .join("");
+
+    $("handoverWithdrawnMeds").innerHTML =
+      withdrawn.length === 0
+        ? `<div class="muted">Không có thuốc thu hồi trong ngày ${S.formatDateVN(dateStr)}.</div>`
+        : withdrawn
+            .map((e) => {
+              const pt = getPatientById(e.patientId);
+              return `
+                <div class="timeline-item type-WITHDRAW">
+                  <div>
+                    <div><strong>${esc(pt ? pt.name : "—")}</strong> — <span style="color:var(--danger);font-weight:700;">${esc(e.medName)}</span></div>
+                    <div class="med-meta">${esc(e.time || "--:--")}${e.reason ? ` · <strong>Lý do thu hồi:</strong> ${esc(e.reason)}` : ""}</div>
+                    ${e.note ? `<div class="med-meta">Ghi chú: ${esc(e.note)}</div>` : ""}
+                  </div>
+                </div>
+              `;
+            })
+            .join("");
+
+    // 3. Daily Capillary Glucose Summary Table (6h, 11h, 17h, 21h, Bất kỳ)
+    const glBody = $("handoverGlucoseBody");
+    const dayGlAll = (state.db.glucoseLogs || []).filter((g) => g.date === dateStr);
+    const patientsWithGlucose = state.db.patients.filter((p) => dayGlAll.some((g) => g.patientId === p.id));
+
+    if (patientsWithGlucose.length === 0) {
+      glBody.innerHTML = `<tr><td colspan="6"><div class="empty-state">Chưa có kết quả đường huyết mao mạch nào được ghi nhận trong ngày ${S.formatDateVN(dateStr)}.</div></td></tr>`;
+    } else {
+      const renderSlotCell = (logs) => {
+        if (logs.length === 0) return `<span class="muted">—</span>`;
+        return logs
+          .map((g) => {
+            const ev = S.evaluateGlucose(g.value, g.unit);
+            const color = ev.severity === "danger" ? "var(--danger)" : ev.severity === "warning" ? "var(--warning)" : "var(--text)";
+            return `<div class="glucose-cell-item">
+              <strong style="color:${color};">${ev.mmol} mmol/L</strong> <span class="muted">(${esc(g.time || "")})</span>
+              <div style="margin-top:2px;">${txBadgeHtml(g)}</div>
+            </div>`;
+          })
+          .join("");
+      };
+
+      glBody.innerHTML = patientsWithGlucose
+        .map((p) => {
+          const pLogs = dayGlAll.filter((g) => g.patientId === p.id).sort((a, b) => (a.time || "").localeCompare(b.time || ""));
+          const s06 = pLogs.filter((g) => g.slot === "06:00");
+          const s11 = pLogs.filter((g) => g.slot === "11:00");
+          const s17 = pLogs.filter((g) => g.slot === "17:00");
+          const s21 = pLogs.filter((g) => g.slot === "21:00");
+          const sAny = pLogs.filter((g) => !["06:00", "11:00", "17:00", "21:00"].includes(g.slot));
+          return `
+            <tr>
+              <td><a href="#" data-open-patient="${esc(p.id)}" style="color:var(--primary);font-weight:700;text-decoration:none;">${esc(p.name)}</a><div class="muted">${esc(formatRoomBed(p))}</div></td>
+              <td>${renderSlotCell(s06)}</td>
+              <td>${renderSlotCell(s11)}</td>
+              <td>${renderSlotCell(s17)}</td>
+              <td>${renderSlotCell(s21)}</td>
+              <td>${renderSlotCell(sAny)}</td>
+            </tr>
+          `;
+        })
+        .join("");
+    }
+
+    // 4. Vitals Summary Table for all patients on selected date
+    const vitalsBody = $("handoverVitalsBody");
+    if (state.db.patients.length === 0) {
+      vitalsBody.innerHTML = `<tr><td colspan="5"><div class="empty-state">Chưa có bệnh nhân nào trong hệ thống.</div></td></tr>`;
+    } else {
+      vitalsBody.innerHTML = state.db.patients
+        .map((p) => {
+          const dayVitals = state.db.vitals
+            .filter((v) => v.patientId === p.id && v.date === dateStr)
+            .sort((a, b) => (a.time || "").localeCompare(b.time || ""));
+          const medSum = S.computePatientMedications(state.db.medEvents, p.id);
+
+          let worstEval = null;
+          const readingsHtml =
+            dayVitals.length === 0
+              ? `<span class="badge badge-warning">Chưa đo trong ngày</span>`
+              : dayVitals
+                  .map((v) => {
+                    const ev = S.evaluateVitals(v.sys, v.dia, v.hr, v.rr, v.spo2, v.temp);
+                    if (!worstEval || sevRank(ev.severity) > sevRank(worstEval.severity)) worstEval = ev;
+                    const ext = formatVitalsExtraInline(v);
+                    return `<div><strong>${esc(v.time || "")} (${esc(v.session || "")}):</strong> HA ${v.sys}/${v.dia} mmHg · Mạch ${v.hr} l/p${ext ? ` · ${esc(ext)}` : ""}${v.note ? ` <span class="muted">— ${esc(v.note)}</span>` : ""}</div>`;
+                  })
+                  .join("");
+
+          const medsHtml =
+            medSum.active.length === 0
+              ? `<span class="muted">Chưa có đơn</span>`
+              : medSum.active.map((m) => `<div>• <strong>${esc(m.medName)}</strong> ${m.dosage ? `<span class="muted">(${esc(m.dosage)})</span>` : ""}</div>`).join("");
+
+          return `
+            <tr>
+              <td><a href="#" data-open-patient="${esc(p.id)}" style="color:var(--primary);font-weight:700;text-decoration:none;">${esc(p.name)}</a></td>
+              <td>${esc(formatRoomBed(p) || "—")}</td>
+              <td>${readingsHtml}</td>
+              <td>${dayVitals.length ? severityBadgeHtml(worstEval) : `<span class="badge badge-neutral">Cần đo</span>`}</td>
+              <td>${medsHtml}</td>
+            </tr>
+          `;
+        })
+        .join("");
+    }
+  }
+
+  function priorityRank(p) {
+    return p === "urgent" ? 3 : p === "high" ? 2 : 1;
+  }
+
+  function sevRank(s) {
+    return s === "danger" ? 3 : s === "warning" ? 2 : 1;
+  }
+
+  // VIEW 4.5: CLINICAL SCORES & CALCULATORS
+  function renderScoreLogItemHtml(sc, showPatient) {
+    const pt = sc.patientId ? getPatientById(sc.patientId) : null;
+    const badgeCls = sc.severity === "danger" ? "badge-danger" : sc.severity === "warning" ? "badge-warning" : "badge-normal";
+    return `
+      <div class="timeline-item">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong>${esc(sc.scoreName)}</strong>
+            <span class="badge ${badgeCls}"><span class="badge-dot"></span>${esc(sc.scoreDisplay)} — ${esc(sc.level)}</span>
+            ${showPatient && pt ? `<span class="badge badge-neutral" style="cursor:pointer;" data-open-patient="${esc(pt.id)}">${esc(pt.name)}</span>` : ""}
+            <span class="muted">${S.formatDateVN(sc.date)} ${esc(sc.time || "")}</span>
+          </div>
+          ${sc.summary ? `<div class="med-meta">${esc(sc.summary)}</div>` : ""}
+        </div>
+        <button class="icon-btn" title="Xóa kết quả thang điểm này" data-delete-score="${esc(sc.id)}">✕</button>
+      </div>
+    `;
+  }
+
+  function getActiveChecklistScore() {
+    return SC.CHECKLIST_SCORES.find((s) => s.id === state.activeScoreId) || null;
+  }
+
+  function applyPatientDefaultsToScore() {
+    const pt = state.scorePatientId ? getPatientById(state.scorePatientId) : null;
+    const age = pt && pt.birthYear ? new Date().getFullYear() - Number(pt.birthYear) : null;
+
+    if (state.activeScoreId === "egfr_bmi") {
+      if (pt) {
+        if (age && age > 0 && age < 130) $("calcAgeInput").value = String(age);
+        if (pt.gender === "Nam" || pt.gender === "Nữ") $("calcGenderSelect").value = pt.gender;
+        updateEgfrBmiDisplay();
+      }
+      return;
+    }
+
+    const scoreDef = getActiveChecklistScore();
+    if (!scoreDef || !pt) return;
+
+    for (const c of scoreDef.criteria) {
+      if (c.autoAgeMin != null && age != null) {
+        const match = age >= c.autoAgeMin && (c.autoAgeMax == null || age <= c.autoAgeMax);
+        if (match) {
+          if (c.group) {
+            scoreDef.criteria.filter((x) => x.group === c.group).forEach((x) => state.scoreCheckedIds.delete(x.id));
+          }
+          state.scoreCheckedIds.add(c.id);
+        }
+      }
+      if (c.autoGender && pt.gender === c.autoGender) {
+        state.scoreCheckedIds.add(c.id);
+      }
+    }
+  }
+
+  function computeActiveChecklistResult() {
+    const scoreDef = getActiveChecklistScore();
+    if (!scoreDef) return null;
+    let total = 0;
+    const selectedCriteria = [];
+    for (const c of scoreDef.criteria) {
+      if (state.scoreCheckedIds.has(c.id)) {
+        total += Number(c.points);
+        selectedCriteria.push(c);
+      }
+    }
+    total = Math.round(total * 10) / 10;
+    const checkedIds = selectedCriteria.map((c) => c.id);
+    const interp = scoreDef.interpret(total, checkedIds);
+    return { scoreDef, total, selectedCriteria, interp };
+  }
+
+  function updateEgfrBmiDisplay() {
+    const creat = $("calcCreatInput").value;
+    const unit = $("calcCreatUnit").value;
+    const age = $("calcAgeInput").value;
+    const gender = $("calcGenderSelect").value;
+    const egfrBox = $("calcEgfrResult");
+    const egfrRes = SC.calculateEgfrCkdEpi2021(creat, unit, age, gender);
+
+    if (egfrRes) {
+      egfrBox.className = `live-alert ${egfrRes.severity}`;
+      egfrBox.innerHTML = `eGFR: <strong>${egfrRes.egfr} mL/phút/1.73m²</strong> — ${esc(egfrRes.stage)}`;
+      egfrBox.classList.remove("hidden");
+    } else {
+      egfrBox.classList.add("hidden");
+    }
+
+    const w = $("calcWeightInput").value;
+    const h = $("calcHeightInput").value;
+    const bmiBox = $("calcBmiResult");
+    const bmiRes = SC.calculateBmi(w, h);
+
+    if (bmiRes) {
+      bmiBox.className = `live-alert ${bmiRes.severity}`;
+      bmiBox.innerHTML = `BMI: <strong>${bmiRes.bmi} kg/m²</strong> — ${esc(bmiRes.level)}`;
+      bmiBox.classList.remove("hidden");
+    } else {
+      bmiBox.classList.add("hidden");
+    }
+
+    // Update top summary box for eGFR/BMI tab
+    const parts = [];
+    let sev = "normal";
+    if (egfrRes) {
+      parts.push(`eGFR ${egfrRes.egfr} mL/phút/1.73m² (${egfrRes.stage})`);
+      if (egfrRes.severity === "danger") sev = "danger";
+      else if (egfrRes.severity === "warning" && sev === "normal") sev = "warning";
+    }
+    if (bmiRes) {
+      parts.push(`BMI ${bmiRes.bmi} kg/m² (${bmiRes.level})`);
+      if (bmiRes.severity === "danger") sev = "danger";
+      else if (bmiRes.severity === "warning" && sev === "normal") sev = "warning";
+    }
+
+    const resBox = $("scoreResultBox");
+    resBox.className = `score-result-box ${sev}`;
+    $("scoreTotalDisplay").textContent = parts.length ? (egfrRes ? `${egfrRes.egfr} mL/p` : `BMI ${bmiRes.bmi}`) : "Nhập thông số";
+    $("scoreLevelDisplay").textContent = parts.length ? "Kết quả tính toán lâm sàng" : "Chưa có dữ liệu tính";
+    $("scoreRecDisplay").textContent = parts.length ? parts.join(" · ") : "Nhập Creatinin, tuổi, giới để tính eGFR (CKD-EPI 2021) hoặc cân nặng, chiều cao để tính BMI.";
+  }
+
+  function renderScoresView() {
+    // Populate patient selector sorted by ward
+    const ordered = getPatientsSortedByWard();
+    const sel = $("scorePatientSelect");
+    sel.innerHTML =
+      `<option value="">— Không gắn bệnh nhân (tính nhanh độc lập) —</option>` +
+      ordered
+        .map((p) => {
+          const rb = formatRoomBed(p);
+          return `<option value="${esc(p.id)}" ${p.id === state.scorePatientId ? "selected" : ""}>${rb ? `[${esc(rb)}] ` : ""}${esc(p.name)}</option>`;
+        })
+        .join("");
+
+    const pt = state.scorePatientId ? getPatientById(state.scorePatientId) : null;
+    $("scorePatientAutoHint").textContent = pt
+      ? `Đang gắn: ${pt.name} (${pt.gender || "—"}${pt.birthYear ? ` · ${getAgeDisplay(pt.birthYear)}` : ""})`
+      : "Chọn bệnh nhân để tự điền tuổi, giới tính và lưu kết quả vào hồ sơ.";
+
+    // Render left sidebar score menu
+    const menuItems = [
+      ...SC.CHECKLIST_SCORES.map((s) => ({ id: s.id, name: s.shortName, desc: s.subtitle })),
+      { id: "egfr_bmi", name: "eGFR & BMI", desc: "Tính mức lọc cầu thận (CKD-EPI 2021) & chỉ số BMI" },
+    ];
+    $("scoresMenuList").innerHTML = menuItems
+      .map(
+        (m) => `
+        <button type="button" class="score-menu-btn ${state.activeScoreId === m.id ? "active" : ""}" data-select-score="${esc(m.id)}">
+          <div class="score-menu-name">${esc(m.name)}</div>
+          <div class="score-menu-desc">${esc(m.desc)}</div>
+        </button>
+      `
+      )
+      .join("");
+
+    // Render active calculator body
+    const isCalc = state.activeScoreId === "egfr_bmi";
+    $("scoreCriteriaList").classList.toggle("hidden", isCalc);
+    $("scoreEgfrBmiBox").classList.toggle("hidden", !isCalc);
+
+    if (isCalc) {
+      $("scoreActiveTitle").textContent = "Tính mức lọc cầu thận (eGFR) & BMI";
+      $("scoreActiveSubtitle").textContent = "Công thức CKD-EPI 2021 (không phân biệt chủng tộc) & Phân loại BMI Châu Á – Thái Bình Dương";
+      updateEgfrBmiDisplay();
+    } else {
+      const res = computeActiveChecklistResult();
+      if (res) {
+        $("scoreActiveTitle").textContent = res.scoreDef.title;
+        $("scoreActiveSubtitle").textContent = res.scoreDef.subtitle;
+        $("scoreResultBox").className = `score-result-box ${res.interp.severity}`;
+        $("scoreTotalDisplay").textContent = `${res.total} điểm`;
+        $("scoreLevelDisplay").textContent = res.interp.level;
+        $("scoreRecDisplay").textContent = res.interp.recommendation;
+
+        $("scoreCriteriaList").innerHTML = res.scoreDef.criteria
+          .map((c) => {
+            const checked = state.scoreCheckedIds.has(c.id);
+            const ptsLbl = c.badgeText ? c.badgeText : c.points > 0 ? `+${c.points}` : `${c.points}`;
+            return `
+              <label class="score-criterion-item ${checked ? "checked" : ""}">
+                <div class="score-criterion-left">
+                  <input type="checkbox" ${checked ? "checked" : ""} data-score-criterion="${esc(c.id)}" />
+                  <div>
+                    <div class="score-criterion-label">${esc(c.label)}</div>
+                    ${c.detail ? `<div class="score-criterion-detail">${esc(c.detail)}</div>` : ""}
+                  </div>
+                </div>
+                <span class="score-pts-badge">${esc(ptsLbl)}</span>
+              </label>
+            `;
+          })
+          .join("");
+      }
+    }
+
+    // Render saved score history
+    const logs = (state.db.scoreLogs || [])
+      .filter((x) => (!state.scorePatientId ? true : x.patientId === state.scorePatientId))
+      .slice()
+      .sort((a, b) => `${b.date}T${b.time || "00:00"}_${b.createdAt || ""}`.localeCompare(`${a.date}T${a.time || "00:00"}_${a.createdAt || ""}`))
+      .slice(0, 20);
+
+    const histEl = $("scoresSavedHistoryList");
+    if (logs.length === 0) {
+      histEl.innerHTML = `<div class="empty-state">Chưa có kết quả thang điểm nào được lưu.</div>`;
+    } else {
+      histEl.innerHTML = logs.map((sc) => renderScoreLogItemHtml(sc, !state.scorePatientId)).join("");
+    }
+  }
+
+  function buildActiveScoreSummaryObj() {
+    if (state.activeScoreId === "egfr_bmi") {
+      const egfrRes = SC.calculateEgfrCkdEpi2021(
+        $("calcCreatInput").value,
+        $("calcCreatUnit").value,
+        $("calcAgeInput").value,
+        $("calcGenderSelect").value
+      );
+      const bmiRes = SC.calculateBmi($("calcWeightInput").value, $("calcHeightInput").value);
+      if (!egfrRes && !bmiRes) return null;
+      const parts = [];
+      let sev = "normal";
+      if (egfrRes) {
+        parts.push(`eGFR (CKD-EPI 2021): ${egfrRes.egfr} mL/phút/1.73m² (${egfrRes.stage})`);
+        if (egfrRes.severity === "danger") sev = "danger";
+        else if (egfrRes.severity === "warning" && sev === "normal") sev = "warning";
+      }
+      if (bmiRes) {
+        parts.push(`BMI: ${bmiRes.bmi} kg/m² (${bmiRes.level})`);
+        if (bmiRes.severity === "danger") sev = "danger";
+        else if (bmiRes.severity === "warning" && sev === "normal") sev = "warning";
+      }
+      return {
+        scoreId: "egfr_bmi",
+        scoreName: egfrRes && bmiRes ? "eGFR & BMI" : egfrRes ? "eGFR (CKD-EPI)" : "BMI",
+        scoreDisplay: egfrRes ? `${egfrRes.egfr} mL/p` : `BMI ${bmiRes.bmi}`,
+        level: egfrRes ? egfrRes.stage : bmiRes.level,
+        severity: sev,
+        summary: parts.join(" · "),
+      };
+    }
+
+    const res = computeActiveChecklistResult();
+    if (!res) return null;
+    const criteriaNames = res.selectedCriteria
+      .map((c) => `${c.label} (${c.badgeText ? c.badgeText : c.points > 0 ? `+${c.points}` : `${c.points}`})`)
+      .join("; ");
+    return {
+      scoreId: res.scoreDef.id,
+      scoreName: res.scoreDef.shortName,
+      scoreDisplay: `${res.total} điểm`,
+      level: res.interp.level,
+      severity: res.interp.severity,
+      summary: criteriaNames ? `Tiêu chí: ${criteriaNames}` : "Không có yếu tố nguy cơ nào được tích chọn",
+    };
+  }
+
+  // VIEW 5: REPORTS & CLOUD CONFIG
+  function renderReportsConfig() {
+    const cfg = S.SupabaseConfig.get();
+    const session = S.SupabaseAuth.getSession();
+    $("supabaseUrlInput").value = cfg ? cfg.url : "";
+    $("supabaseKeyInput").value = cfg ? cfg.anonKey : "";
+    if (cfg && cfg.source === "config.js") {
+      $("cloudConfigStatus").textContent = session
+        ? `Trạng thái: Đang dùng cấu hình từ config.js · Đã đăng nhập (${session.user.email}).`
+        : "Trạng thái: Đã cấu hình sẵn trong config.js.";
+    } else if (cfg) {
+      $("cloudConfigStatus").textContent = session
+        ? `Trạng thái: Đã cấu hình Supabase trên trình duyệt · Đã đăng nhập (${session.user.email}).`
+        : "Trạng thái: Đã lưu Supabase URL & Key. Đăng nhập để đồng bộ dữ liệu.";
+    } else {
+      $("cloudConfigStatus").textContent = "Trạng thái: Đang chạy ở chế độ lưu cục bộ (LocalStorage).";
+    }
+  }
+
+  // MODALS HELPERS
+  function openModal(id) {
+    $(id).classList.remove("hidden");
+  }
+
+  function closeModal(id) {
+    $(id).classList.add("hidden");
+  }
+
+  function populatePatientSelect(selectEl, selectedId, includeEmptyOption) {
+    const opts = [];
+    if (includeEmptyOption) {
+      opts.push(`<option value="">— Không gắn bệnh nhân cụ thể —</option>`);
+    }
+    for (const p of state.db.patients) {
+      const sel = p.id === selectedId ? "selected" : "";
+      const rb = formatRoomBed(p);
+      opts.push(`<option value="${esc(p.id)}" ${sel}>${esc(p.name)}${rb ? ` (${esc(rb)})` : ""}</option>`);
+    }
+    selectEl.innerHTML = opts.join("");
+  }
+
+  function openPatientModal(patientObj, prefillRoom) {
+    const isEdit = Boolean(patientObj);
+    $("patientModalTitle").textContent = isEdit ? "Cập nhật thông tin bệnh nhân" : "Thêm bệnh nhân mới";
+    $("patientIdInput").value = isEdit ? patientObj.id : "";
+    $("patientNameInput").value = isEdit ? patientObj.name : "";
+    $("patientBedInput").value = isEdit ? patientObj.bed || "" : "";
+    $("patientRoomInput").value = isEdit ? patientObj.room || "" : prefillRoom || "";
+    $("patientYearInput").value = isEdit ? patientObj.birthYear || "" : "";
+    $("patientGenderInput").value = isEdit ? patientObj.gender || "Nam" : "Nam";
+    $("patientAdmissionDateInput").value = isEdit ? patientObj.admissionDate || "" : "";
+    $("patientDeptDateInput").value = isEdit ? patientObj.deptAdmissionDate || "" : "";
+    $("patientDiagnosisInput").value = isEdit ? patientObj.diagnosis || "" : "";
+    $("patientSecondaryDiagnosisInput").value = isEdit ? patientObj.secondaryDiagnosis || "" : "";
+    $("patientAllergyInput").value = isEdit ? patientObj.allergy || "" : "";
+    $("patientNotesInput").value = isEdit ? patientObj.notes || "" : "";
+    openModal("patientModal");
+    $("patientNameInput").focus();
+  }
+
+  function openVitalsModal(patientId) {
+    if (state.db.patients.length === 0) {
+      showToast("Vui lòng thêm ít nhất 1 bệnh nhân trước khi ghi chỉ số.");
+      openPatientModal(null);
+      return;
+    }
+    const targetId = patientId || state.selectedPatientId || state.db.patients[0].id;
+    populatePatientSelect($("vitalsPatientSelect"), targetId, false);
+    const now = new Date();
+    const timeStr = S.formatTimeHM(now);
+    $("vitalsDateInput").value = S.formatDateISO(now);
+    $("vitalsTimeInput").value = timeStr;
+    $("vitalsSessionSelect").value = S.guessSession(timeStr);
+    $("vitalsSysInput").value = "";
+    $("vitalsDiaInput").value = "";
+    $("vitalsHrInput").value = "";
+    $("vitalsRrInput").value = "";
+    $("vitalsSpo2Input").value = "";
+    $("vitalsTempInput").value = "";
+    $("vitalsNoteInput").value = "";
+    $("vitalsLiveAlert").classList.add("hidden");
+    openModal("vitalsModal");
+    $("vitalsSysInput").focus();
+  }
+
+  function updateVitalsLiveAlert() {
+    const sys = Number($("vitalsSysInput").value);
+    const dia = Number($("vitalsDiaInput").value);
+    const hr = Number($("vitalsHrInput").value);
+    const rr = $("vitalsRrInput").value;
+    const spo2 = $("vitalsSpo2Input").value;
+    const temp = $("vitalsTempInput").value;
+    const box = $("vitalsLiveAlert");
+    if (!sys || !dia || !hr) {
+      box.classList.add("hidden");
+      return;
+    }
+    const res = S.evaluateVitals(sys, dia, hr, rr, spo2, temp);
+    const ext = formatVitalsExtraInline({ rr, spo2, temp });
+    const summary = `${sys}/${dia} mmHg · Mạch ${hr} l/p${ext ? ` · ${ext}` : ""}`;
+    box.className = `live-alert ${res.severity}`;
+    box.textContent =
+      res.severity === "normal"
+        ? `Chỉ số ổn định (${summary})`
+        : `Cảnh báo: ${res.label} (${summary})`;
+    box.classList.remove("hidden");
+  }
+
+  // Glucose Modal Helpers
+  function setGlucoseSlot(slot) {
+    $("glucoseSlotInput").value = slot;
+    $("glucoseSlotChips").querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c.dataset.slot === slot));
+    if (["06:00", "11:00", "17:00", "21:00"].includes(slot)) {
+      $("glucoseTimeInput").value = slot;
+    } else {
+      $("glucoseTimeInput").value = S.formatTimeHM(new Date());
+    }
+  }
+
+  function setGlucoseTxType(txType) {
+    $("glucoseTxTypeInput").value = txType;
+    $("glucoseTxTypeGroup").querySelectorAll(".mode-btn").forEach((b) => b.classList.toggle("active", b.dataset.tx === txType));
+    const detailGroup = $("glucoseTxDetailGroup");
+    const detailInput = $("glucoseTxDetailInput");
+    const detailLabel = $("glucoseTxDetailLabel");
+
+    if (txType === "none") {
+      detailGroup.classList.add("hidden");
+      detailInput.required = false;
+      detailInput.value = "";
+    } else {
+      detailGroup.classList.remove("hidden");
+      detailInput.required = true;
+      if (txType === "injection") {
+        detailLabel.textContent = "Loại & Liều tiêm (UI) *";
+        detailInput.placeholder = "VD: Actrapid 6 UI tiêm dưới da, hoặc Lantus 12 UI";
+      } else if (txType === "oral") {
+        detailLabel.textContent = "Tên thuốc viên & Liều dùng *";
+        detailInput.placeholder = "VD: Metformin 850mg x 1 viên, Gliclazid 30mg";
+      } else {
+        detailLabel.textContent = "Thuốc viên + Liều tiêm *";
+        detailInput.placeholder = "VD: Metformin 850mg x 1 viên + Lantus 12 UI";
+      }
+    }
+  }
+
+  function updateGlucoseLiveAlert() {
+    const val = Number($("glucoseValueInput").value);
+    const unit = $("glucoseUnitSelect").value;
+    const box = $("glucoseLiveAlert");
+    if (!val || val <= 0) {
+      box.classList.add("hidden");
+      return;
+    }
+    const res = S.evaluateGlucose(val, "mmol/L");
+    box.className = `live-alert ${res.severity}`;
+    box.textContent =
+      res.severity === "normal"
+        ? `${res.label} — ${val} mmol/L`
+        : `Cảnh báo: ${res.label} — ${val} mmol/L`;
+    box.classList.remove("hidden");
+  }
+
+  function openGlucoseModal(patientId) {
+    if (state.db.patients.length === 0) {
+      showToast("Vui lòng thêm ít nhất 1 bệnh nhân trước khi ghi đường huyết.");
+      openPatientModal(null);
+      return;
+    }
+    const targetId = patientId || state.selectedPatientId || state.db.patients[0].id;
+    populatePatientSelect($("glucosePatientSelect"), targetId, false);
+    const now = new Date();
+    $("glucoseDateInput").value = S.formatDateISO(now);
+    $("glucoseValueInput").value = "";
+    $("glucoseUnitSelect").value = "mmol/L";
+    $("glucoseNoteInput").value = "";
+    $("glucoseLiveAlert").classList.add("hidden");
+
+    // Pick closest standard slot by current hour
+    const h = now.getHours();
+    const defaultSlot = h < 9 ? "06:00" : h < 14 ? "11:00" : h < 19 ? "17:00" : "21:00";
+    setGlucoseSlot(defaultSlot);
+    setGlucoseTxType("none");
+
+    openModal("glucoseModal");
+    $("glucoseValueInput").focus();
+  }
+
+  // Nutrition Modal Helpers
+  function updateNutritionPreview() {
+    const score = Number($("nutritionScoreInput").value);
+    const dateVal = $("nutritionDateInput").value || S.formatDateISO(new Date());
+    const ev = S.evaluateNutritionScore(score);
+    const nextDue = S.addDaysISO(dateVal, ev.intervalDays);
+
+    $("nutritionScoreSelector").querySelectorAll(".score-btn").forEach((btn) => {
+      btn.classList.toggle("active", Number(btn.dataset.score) === score);
+    });
+
+    const box = $("nutritionLivePreview");
+    box.className = `live-alert ${ev.severity}`;
+    box.innerHTML = `<strong>${esc(ev.level)}</strong> → ${esc(ev.ruleText)}.<br/>Ngày hẹn đánh giá lại tiếp theo: <strong>${S.formatDateVN(nextDue)}</strong>`;
+  }
+
+  function refreshNutritionModalHint() {
+    const pid = $("nutritionPatientSelect").value;
+    const hint = $("nutritionCurrentHint");
+    if (!pid) {
+      hint.classList.add("hidden");
+      return;
+    }
+    const st = S.getPatientNutritionStatus(state.db.nutritionLogs, pid);
+    if (st.hasAssessment && st.latest) {
+      hint.innerHTML = `Đánh giá hiện tại: <strong>${st.latest.score} điểm</strong> (ngày ${S.formatDateVN(st.latest.date)}, hẹn lại ${S.formatDateVN(st.nextDueDate)}). Khi lưu mới, hệ thống sẽ tự động xóa đánh giá cũ và thay bằng kết quả mới.`;
+      hint.classList.remove("hidden");
+    } else {
+      hint.classList.add("hidden");
+    }
+  }
+
+  function openNutritionModal(patientId) {
+    if (state.db.patients.length === 0) {
+      showToast("Vui lòng thêm ít nhất 1 bệnh nhân trước khi đánh giá dinh dưỡng.");
+      openPatientModal(null);
+      return;
+    }
+    const targetId = patientId || state.selectedPatientId || state.db.patients[0].id;
+    populatePatientSelect($("nutritionPatientSelect"), targetId, false);
+    $("nutritionDateInput").value = S.formatDateISO(new Date());
+    $("nutritionScoreInput").value = "0";
+    $("nutritionNoteInput").value = "";
+    refreshNutritionModalHint();
+    updateNutritionPreview();
+    openModal("nutritionModal");
+  }
+
+  // Medication Modal Helpers (with explicit Reason chips)
+  function renderMedReasonChips(mode) {
+    const chips = mode === "ADD" ? ADD_MED_REASON_CHIPS : WITHDRAW_MED_REASON_CHIPS;
+    $("medReasonChips").innerHTML = chips
+      .map((label) => `<button type="button" class="chip" data-reason-chip="${esc(label)}">+ ${esc(label)}</button>`)
+      .join("");
+  }
+
+  function setMedModalMode(mode, prefillDrugName) {
+    $("medActionTypeInput").value = mode;
+    const isAdd = mode === "ADD";
+    $("btnModeAddMed").classList.toggle("active", isAdd);
+    $("btnModeWithdrawMed").classList.toggle("active", !isAdd);
+    $("medModalTitle").textContent = isAdd ? "Thêm thuốc" : "Thu hồi";
+    $("medSubmitBtn").textContent = isAdd ? "Lưu thuốc thêm" : "Xác nhận thu hồi";
+    $("medSubmitBtn").className = isAdd ? "btn btn-success" : "btn btn-warning";
+    $("medDosageGroup").classList.toggle("hidden", !isAdd);
+    $("medSourceGroup").classList.toggle("hidden", !isAdd);
+    $("medReasonLabel").textContent = "Lý do *";
+    $("medReasonInput").placeholder = isAdd
+      ? "VD: HA sáng còn cao, phối hợp thêm thuốc..."
+      : "VD: Tác dụng phụ ho khan, đổi phác đồ...";
+
+    renderMedReasonChips(mode);
+    refreshWithdrawDropdown(prefillDrugName);
+  }
+
+  function refreshWithdrawDropdown(prefillDrugName) {
+    const mode = $("medActionTypeInput").value;
+    const group = $("withdrawActiveMedGroup");
+    const sel = $("withdrawActiveMedSelect");
+    const patientId = $("medPatientSelect").value;
+
+    if (mode !== "WITHDRAW" || !patientId) {
+      group.classList.add("hidden");
+      return;
+    }
+
+    const activeMeds = S.computePatientMedications(state.db.medEvents, patientId).active;
+    if (activeMeds.length === 0) {
+      group.classList.add("hidden");
+      return;
+    }
+
+    group.classList.remove("hidden");
+    sel.innerHTML =
+      `<option value="">— Chọn thuốc đang dùng (hoặc tự nhập bên dưới) —</option>` +
+      activeMeds
+        .map((m) => `<option value="${esc(m.medName)}">${esc(m.medName)}${m.dosage ? ` (${esc(m.dosage)})` : ""}</option>`)
+        .join("");
+
+    if (prefillDrugName) {
+      sel.value = prefillDrugName;
+      $("medNameInput").value = prefillDrugName;
+    }
+  }
+
+  function openMedModal(mode, patientId, prefillDrugName) {
+    if (state.db.patients.length === 0) {
+      showToast("Vui lòng thêm ít nhất 1 bệnh nhân trước.");
+      openPatientModal(null);
+      return;
+    }
+    const targetId = patientId || state.selectedPatientId || state.db.patients[0].id;
+    populatePatientSelect($("medPatientSelect"), targetId, false);
+    const now = new Date();
+    $("medDateInput").value = S.formatDateISO(now);
+    $("medTimeInput").value = S.formatTimeHM(now);
+    $("medNameInput").value = prefillDrugName || "";
+    $("medDosageInput").value = "";
+    $("medSourceTuTruc").checked = false;
+    $("medSourceLinh").checked = false;
+    $("medReasonInput").value = "";
+    $("medNoteInput").value = "";
+    $("medAutoHandoverCheck").checked = true;
+    setMedModalMode(mode || "ADD", prefillDrugName);
+    openModal("medModal");
+    if (!prefillDrugName) $("medNameInput").focus();
+    else $("medReasonInput").focus();
+  }
+
+  function openDischargeModal(patientId) {
+    const pt = getPatientById(patientId);
+    if (!pt) return;
+    const rb = formatRoomBed(pt);
+    $("dischargePatientIdInput").value = pt.id;
+    $("dischargePatientInfo").innerHTML = `Xác nhận bệnh nhân <strong>${esc(pt.name)}</strong>${rb ? ` (<strong>${esc(rb)}</strong>)` : ""} ra viện và xóa khỏi buồng?`;
+    openModal("dischargeModal");
+  }
+
+  function dischargeAndRemovePatient(patientId) {
+    const pt = getPatientById(patientId);
+    if (!pt) return;
+    state.db.dischargedLogs = state.db.dischargedLogs || [];
+    state.db.dischargedLogs.push({
+      id: S.generateId("dc"),
+      date: S.formatDateISO(new Date()),
+      name: pt.name,
+      room: pt.room || "",
+      bed: pt.bed || "",
+      diagnosis: pt.diagnosis || "",
+      dischargedAt: new Date().toISOString(),
+    });
+    state.db.patients = state.db.patients.filter((p) => p.id !== pt.id);
+    state.db.vitals = state.db.vitals.filter((v) => v.patientId !== pt.id);
+    state.db.glucoseLogs = (state.db.glucoseLogs || []).filter((g) => g.patientId !== pt.id);
+    state.db.nutritionLogs = (state.db.nutritionLogs || []).filter((n) => n.patientId !== pt.id);
+    state.db.medEvents = state.db.medEvents.filter((m) => m.patientId !== pt.id);
+    state.db.tasks = state.db.tasks.filter((t) => t.patientId !== pt.id);
+    state.db.roundLogs = (state.db.roundLogs || []).filter((r) => r.patientId !== pt.id);
+    state.db.scoreLogs = (state.db.scoreLogs || []).filter((s) => s.patientId !== pt.id);
+    saveDb();
+    closeModal("dischargeModal");
+    showToast(`Đã cho bệnh nhân ${pt.name} ra viện và xóa khỏi buồng.`);
+    if (state.currentView === "patient-detail" && state.selectedPatientId === pt.id) {
+      state.selectedPatientId = null;
+      switchView("patients");
+    } else {
+      renderAll();
+    }
+  }
+
+  function openTaskModal(patientId, dateStr) {
+    populatePatientSelect($("taskPatientSelect"), patientId || "", true);
+    $("taskDateInput").value = dateStr || state.handoverDate || S.formatDateISO(new Date());
+    $("taskCategoryGroup")
+      .querySelectorAll('input[type="checkbox"]')
+      .forEach((chk, idx) => {
+        chk.checked = idx === 0;
+      });
+    $("taskPrioritySelect").value = "normal";
+    $("taskTitleInput").value = "";
+    openModal("taskModal");
+    $("taskTitleInput").focus();
+  }
+
+  // CONSOLIDATED HANDOVER FILE EXPORTERS (Selected Tasks -> Word .doc / PDF / CSV)
+  function getSelectedHandoverTasks() {
+    const dateStr = state.handoverDate;
+    const selected = state.db.tasks
+      .filter((t) => t.date === dateStr && state.selectedTaskIds.has(t.id))
+      .slice();
+
+    // Sort cleanly by Room -> Bed -> Priority so rounding handover follows ward order
+    selected.sort((a, b) => {
+      const pa = a.patientId ? getPatientById(a.patientId) : null;
+      const pb = b.patientId ? getPatientById(b.patientId) : null;
+      const ra = pa ? normalizeRoomGroup(pa.room).key : "zzzz";
+      const rb = pb ? normalizeRoomGroup(pb.room).key : "zzzz";
+      const rCmp = ra.localeCompare(rb, "vi", { numeric: true, sensitivity: "base" });
+      if (rCmp !== 0) return rCmp;
+      const ba = pa ? String(pa.bed || "") : "";
+      const bb = pb ? String(pb.bed || "") : "";
+      const bCmp = ba.localeCompare(bb, "vi", { numeric: true, sensitivity: "base" });
+      if (bCmp !== 0) return bCmp;
+      return priorityRank(b.priority) - priorityRank(a.priority);
+    });
+    return selected;
+  }
+
+  function buildConsolidatedHandoverHtml(selectedTasks, forWordDoc) {
+    const dateStr = state.handoverDate;
+    const shiftAuthor = $("handoverShiftInput").value.trim() || "Chưa ghi";
+
+    const catSummary = new Map();
+    for (const t of selectedTasks) {
+      const cats =
+        Array.isArray(t.categories) && t.categories.length > 0
+          ? t.categories
+          : t.category
+          ? String(t.category).split(",").map((s) => s.trim()).filter(Boolean)
+          : ["Công việc"];
+      for (const c of cats) catSummary.set(c, (catSummary.get(c) || 0) + 1);
+    }
+    const summaryText = Array.from(catSummary.entries())
+      .map(([k, v]) => `${esc(k)}: <strong>${v}</strong>`)
+      .join(" · ");
+
+    const prioLabel = (p) => (p === "urgent" ? "Khẩn" : p === "high" ? "Ưu tiên cao" : "Bình thường");
+
+    const rowsHtml = selectedTasks
+      .map((t, idx) => {
+        const pt = t.patientId ? getPatientById(t.patientId) : null;
+        const rb = pt ? formatRoomBed(pt) : "—";
+        const catStr =
+          Array.isArray(t.categories) && t.categories.length > 0
+            ? t.categories.join(", ")
+            : t.category || "Công việc";
+        return `<tr>
+          <td style="text-align:center;">${idx + 1}</td>
+          <td>${esc(rb || "—")}</td>
+          <td><strong>${esc(pt ? pt.name : "Chung")}</strong></td>
+          <td>${esc(catStr)}</td>
+          <td>${esc(prioLabel(t.priority))}</td>
+          <td>${esc(t.title)}</td>
+          <td style="text-align:center;">${t.done ? "☑ Đã xong" : "☐"}</td>
+        </tr>`;
+      })
+      .join("");
+
+    if (forWordDoc) {
+      return `
+        <h1>Phiếu Bàn Giao Chung</h1>
+        <div class="meta">
+          Ngày: <strong>${S.formatDateVN(dateStr)}</strong> &nbsp;|&nbsp;
+          Ca trực / Người bàn giao: <strong>${esc(shiftAuthor)}</strong> &nbsp;|&nbsp;
+          Xuất lúc: ${S.formatDateVN(S.formatDateISO(new Date()))} ${S.formatTimeHM(new Date())}
+        </div>
+        <div class="summary">
+          <strong>Tổng số mục bàn giao: ${selectedTasks.length}</strong>${summaryText ? ` &nbsp;—&nbsp; ${summaryText}` : ""}
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th style="width:36px;text-align:center;">STT</th>
+              <th style="width:95px;">Phòng / Giường</th>
+              <th style="width:130px;">Bệnh nhân</th>
+              <th style="width:135px;">Loại công việc</th>
+              <th style="width:75px;">Ưu tiên</th>
+              <th>Nội dung bàn giao</th>
+              <th style="width:65px;text-align:center;">Ký nhận</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+        <table class="sig-table">
+          <tr>
+            <td>
+              <strong>Người bàn giao</strong>
+              <div class="sig-space"></div>
+              <div>${esc(shiftAuthor)}</div>
+            </td>
+            <td>
+              <strong>Người nhận bàn giao</strong>
+              <div class="sig-space"></div>
+              <div>(Ký và ghi rõ họ tên)</div>
+            </td>
+          </tr>
+        </table>
+      `;
+    }
+
+    return `
+      <div class="print-sheet">
+        <div class="print-header">
+          <div>
+            <div class="print-title">Phiếu Bàn Giao Chung</div>
+            <div class="print-meta">Ngày: <strong>${S.formatDateVN(dateStr)}</strong> · Ca trực / Người bàn giao: <strong>${esc(shiftAuthor)}</strong></div>
+            <div class="print-meta">Tổng cộng: <strong>${selectedTasks.length} mục</strong>${summaryText ? ` (${summaryText})` : ""}</div>
+          </div>
+          <div class="print-meta">In lúc: ${S.formatDateVN(S.formatDateISO(new Date()))} ${S.formatTimeHM(new Date())}</div>
+        </div>
+        <div class="print-section">
+          <table class="print-table">
+            <thead>
+              <tr>
+                <th style="width:32px;text-align:center;">STT</th>
+                <th style="width:95px;">Phòng / Giường</th>
+                <th style="width:130px;">Bệnh nhân</th>
+                <th style="width:140px;">Loại công việc</th>
+                <th style="width:75px;">Ưu tiên</th>
+                <th>Nội dung bàn giao</th>
+                <th style="width:68px;text-align:center;">Trạng thái</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+        <div class="print-signatures">
+          <div class="print-sign-box">
+            <strong>Người bàn giao</strong>
+            <div class="print-sign-space"></div>
+            <div>${esc(shiftAuthor)}</div>
+          </div>
+          <div class="print-sign-box">
+            <strong>Người nhận bàn giao</strong>
+            <div class="print-sign-space"></div>
+            <div>(Ký và ghi rõ họ tên)</div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function exportSelectedHandoverDoc() {
+    const selected = getSelectedHandoverTasks();
+    if (selected.length === 0) {
+      showToast("Vui lòng tích chọn ít nhất 1 mục bàn giao để xuất file.");
+      return;
+    }
+    const html = buildConsolidatedHandoverHtml(selected, true);
+    S.downloadDoc(`PhieuBanGiaoChung_${state.handoverDate}.doc`, html, `Phiếu Bàn Giao Chung - ${S.formatDateVN(state.handoverDate)}`);
+    showToast(`Đã xuất file bàn giao chung (${selected.length} mục) dạng Word (.doc).`);
+  }
+
+  function printSelectedHandoverSheet() {
+    const selected = getSelectedHandoverTasks();
+    if (selected.length === 0) {
+      showToast("Vui lòng tích chọn ít nhất 1 mục bàn giao để in / lưu PDF.");
+      return;
+    }
+    $("printSheetArea").innerHTML = buildConsolidatedHandoverHtml(selected, false);
+    window.print();
+  }
+
+  function exportSelectedHandoverCsv() {
+    const selected = getSelectedHandoverTasks();
+    if (selected.length === 0) {
+      showToast("Vui lòng tích chọn ít nhất 1 mục bàn giao để xuất CSV.");
+      return;
+    }
+    const headers = ["STT", "Ngày", "Phòng / Giường", "Bệnh nhân", "Loại công việc", "Mức độ ưu tiên", "Nội dung bàn giao", "Trạng thái"];
+    const rows = selected.map((t, idx) => {
+      const pt = t.patientId ? getPatientById(t.patientId) : null;
+      const catStr =
+        Array.isArray(t.categories) && t.categories.length > 0 ? t.categories.join(", ") : t.category || "";
+      const prio = t.priority === "urgent" ? "Khẩn" : t.priority === "high" ? "Ưu tiên cao" : "Bình thường";
+      return [idx + 1, t.date, pt ? formatRoomBed(pt) : "", pt ? pt.name : "Chung", catStr, prio, t.title, t.done ? "Đã xong" : "Chưa xong"];
+    });
+    S.downloadCsv(`BanGiaoChung_${state.handoverDate}.csv`, headers, rows);
+    showToast(`Đã xuất file CSV bàn giao chung (${selected.length} mục).`);
+  }
+
+  // EXPORT / COPY DHST FOR NURSING HANDOVER
+  function getExportVitalsRows() {
+    const dateStr = $("exportVitalsDateInput").value || S.formatDateISO(new Date());
+    const sessionFilter = state.exportVitalsSession;
+    const roomFilter = $("exportVitalsRoomSelect").value || "all";
+    const onlyMeasured = $("exportVitalsOnlyMeasured").checked;
+
+    const orderedPts = getPatientsSortedByWard().filter((p) => {
+      if (roomFilter === "all") return true;
+      return normalizeRoomGroup(p.room).key === roomFilter;
+    });
+
+    const results = [];
+    for (const p of orderedPts) {
+      const readings = state.db.vitals
+        .filter((v) => {
+          if (v.patientId !== p.id || v.date !== dateStr) return false;
+          if (sessionFilter === "all") return true;
+          const sess = v.session || S.guessSession(v.time);
+          return sess === sessionFilter;
+        })
+        .sort((a, b) => (a.time || "").localeCompare(b.time || ""));
+
+      if (onlyMeasured && readings.length === 0) continue;
+      results.push({ patient: p, roomGroup: normalizeRoomGroup(p.room), readings });
+    }
+    return { dateStr, sessionFilter, results };
+  }
+
+  function formatSingleVitalLine(v) {
+    const parts = [`HA ${v.sys}/${v.dia} mmHg`, `Mạch ${v.hr} l/p`];
+    if (v.rr != null && v.rr !== "") parts.push(`NT ${v.rr} l/p`);
+    if (v.spo2 != null && v.spo2 !== "") parts.push(`SpO2 ${v.spo2}%`);
+    if (v.temp != null && v.temp !== "") parts.push(`t° ${v.temp}°C`);
+    return parts.join(" | ");
+  }
+
+  function buildExportVitalsPlainText() {
+    const { dateStr, sessionFilter, results } = getExportVitalsRows();
+    const sessLabel = sessionFilter === "all" ? "Cả ngày" : `Buổi ${sessionFilter}`;
+    const lines = [`DHST BỆNH NHÂN — ${sessLabel} ngày ${S.formatDateVN(dateStr)}`];
+    lines.push("----------------------------------------");
+
+    if (results.length === 0) {
+      lines.push("(Chưa có dữ liệu DHST trong khung giờ đã chọn)");
+      return { text: lines.join("\n"), count: 0, results, dateStr, sessLabel };
+    }
+
+    let currentRoomKey = null;
+    for (const item of results) {
+      if (item.roomGroup.key !== currentRoomKey) {
+        currentRoomKey = item.roomGroup.key;
+        lines.push("");
+        lines.push(`[${item.roomGroup.label}]`);
+      }
+      const bedStr = formatBedLabel(item.patient.bed);
+      const prefix = bedStr ? `${bedStr} - ${item.patient.name}` : item.patient.name;
+      if (item.readings.length === 0) {
+        lines.push(`• ${prefix}: Chưa đo`);
+      } else if (item.readings.length === 1) {
+        const v = item.readings[0];
+        lines.push(`• ${prefix}${v.time ? ` (${v.time})` : ""}: ${formatSingleVitalLine(v)}`);
+      } else {
+        lines.push(`• ${prefix}:`);
+        for (const v of item.readings) {
+          lines.push(`   - ${v.time || "--:--"} (${v.session || S.guessSession(v.time)}): ${formatSingleVitalLine(v)}`);
+        }
+      }
+    }
+
+    return { text: lines.join("\n"), count: results.length, results, dateStr, sessLabel };
+  }
+
+  function refreshExportVitalsModal() {
+    const { text, count, dateStr, sessLabel } = buildExportVitalsPlainText();
+    $("exportVitalsPreviewBox").value = text;
+    $("exportVitalsCountLabel").textContent = `Bản xem trước (${count} bệnh nhân — ${sessLabel} ${S.formatDateVN(dateStr)})`;
+    $("exportVitalsSessionPills")
+      .querySelectorAll("[data-ev-session]")
+      .forEach((btn) => btn.classList.toggle("active", btn.dataset.evSession === state.exportVitalsSession));
+  }
+
+  function openExportVitalsModal(defaultDate) {
+    const targetDate = defaultDate || S.formatDateISO(new Date());
+    $("exportVitalsDateInput").value = targetDate;
+
+    // Populate rooms dropdown
+    const roomMap = new Map();
+    for (const p of getPatientsSortedByWard()) {
+      const rg = normalizeRoomGroup(p.room);
+      if (!roomMap.has(rg.key)) roomMap.set(rg.key, rg.label);
+    }
+    $("exportVitalsRoomSelect").innerHTML =
+      `<option value="all">Tất cả phòng</option>` +
+      Array.from(roomMap.entries())
+        .map(([k, lbl]) => `<option value="${esc(k)}">${esc(lbl)}</option>`)
+        .join("");
+
+    // Default to "Sáng" if morning readings exist on that date, otherwise "all"
+    const hasMorning = state.db.vitals.some(
+      (v) => v.date === targetDate && (v.session || S.guessSession(v.time)) === "Sáng"
+    );
+    state.exportVitalsSession = hasMorning ? "Sáng" : "all";
+    $("exportVitalsOnlyMeasured").checked = true;
+
+    refreshExportVitalsModal();
+    openModal("exportVitalsModal");
+  }
+
+  function buildExportVitalsTableHtml(forWordDoc) {
+    const { results, dateStr, sessLabel } = buildExportVitalsPlainText();
+    const rowsHtml =
+      results.length === 0
+        ? `<tr><td colspan="9" style="text-align:center;">Không có dữ liệu DHST trong khung giờ đã chọn.</td></tr>`
+        : results
+            .flatMap((item, pIdx) => {
+              const rb = formatRoomBed(item.patient) || "—";
+              if (item.readings.length === 0) {
+                return `<tr>
+                  <td style="text-align:center;">${pIdx + 1}</td>
+                  <td>${esc(rb)}</td>
+                  <td><strong>${esc(item.patient.name)}</strong></td>
+                  <td colspan="6" style="color:#666;">Chưa đo</td>
+                </tr>`;
+              }
+              return item.readings.map((v, rIdx) => {
+                const ev = S.evaluateVitals(v.sys, v.dia, v.hr, v.rr, v.spo2, v.temp);
+                return `<tr>
+                  <td style="text-align:center;">${rIdx === 0 ? pIdx + 1 : ""}</td>
+                  <td>${rIdx === 0 ? esc(rb) : ""}</td>
+                  <td><strong>${rIdx === 0 ? esc(item.patient.name) : ""}</strong></td>
+                  <td>${esc(v.time || "")}</td>
+                  <td><strong>${v.sys}/${v.dia}</strong></td>
+                  <td><strong>${v.hr}</strong></td>
+                  <td>${v.rr != null && v.rr !== "" ? v.rr : "—"}</td>
+                  <td>${v.spo2 != null && v.spo2 !== "" ? `${v.spo2}%` : "—"}</td>
+                  <td>${v.temp != null && v.temp !== "" ? `${v.temp}°C` : "—"}</td>
+                </tr>`;
+              });
+            })
+            .join("");
+
+    if (forWordDoc) {
+      return `
+        <h1>Bảng Tổng Hợp Dấu Hiệu Sinh Tồn (DHST)</h1>
+        <div class="meta">${esc(sessLabel)} ngày <strong>${S.formatDateVN(dateStr)}</strong> &nbsp;|&nbsp; Số bệnh nhân: <strong>${results.length}</strong></div>
+        <table>
+          <thead>
+            <tr>
+              <th style="width:30px;text-align:center;">STT</th>
+              <th style="width:105px;">Phòng / Giường</th>
+              <th style="width:155px;">Họ và tên</th>
+              <th style="width:55px;">Giờ</th>
+              <th style="width:82px;">HA (mmHg)</th>
+              <th style="width:65px;">Mạch (l/p)</th>
+              <th style="width:60px;">NT (l/p)</th>
+              <th style="width:65px;">SpO2 (%)</th>
+              <th style="width:65px;">t° (°C)</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      `;
+    }
+
+    return `
+      <div class="print-sheet">
+        <div class="print-header">
+          <div>
+            <div class="print-title">Bảng Tổng Hợp Dấu Hiệu Sinh Tồn (DHST)</div>
+            <div class="print-meta">${esc(sessLabel)} ngày <strong>${S.formatDateVN(dateStr)}</strong> · Tổng số: <strong>${results.length} bệnh nhân</strong></div>
+          </div>
+          <div class="print-meta">In lúc: ${S.formatDateVN(S.formatDateISO(new Date()))} ${S.formatTimeHM(new Date())}</div>
+        </div>
+        <div class="print-section">
+          <table class="print-table">
+            <thead>
+              <tr>
+                <th style="width:30px;text-align:center;">STT</th>
+                <th style="width:105px;">Phòng / Giường</th>
+                <th style="width:155px;">Họ và tên</th>
+                <th style="width:55px;">Giờ</th>
+                <th style="width:82px;">HA (mmHg)</th>
+                <th style="width:65px;">Mạch (l/p)</th>
+                <th style="width:60px;">NT (l/p)</th>
+                <th style="width:65px;">SpO2 (%)</th>
+                <th style="width:65px;">t° (°C)</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  // PRINT / PDF GENERATORS
+  function printDailyHandoverSheet() {
+    const dateStr = state.handoverDate;
+    const shiftAuthor = $("handoverShiftInput").value.trim() || "Chưa ghi";
+    const dayMeds = state.db.medEvents.filter((e) => e.date === dateStr);
+    const added = dayMeds.filter((e) => e.action === "ADD");
+    const withdrawn = dayMeds.filter((e) => e.action === "WITHDRAW");
+    const tasks = state.db.tasks.filter((t) => t.date === dateStr);
+    const dayGl = (state.db.glucoseLogs || []).filter((g) => g.date === dateStr);
+    const nutDueList = state.db.patients
+      .map((p) => ({ p, st: S.getPatientNutritionStatus(state.db.nutritionLogs, p.id, dateStr) }))
+      .filter((x) => x.st.needsAction);
+
+    const addedRows =
+      added.length === 0
+        ? `<tr><td colspan="5" style="text-align:center;">Không có thuốc mới thêm trong ngày.</td></tr>`
+        : added
+            .map((e, idx) => {
+              const pt = getPatientById(e.patientId);
+              return `<tr>
+                <td>${idx + 1}</td>
+                <td><strong>${esc(pt ? pt.name : "—")}</strong><br/><small>${esc(formatRoomBed(pt))}</small></td>
+                <td><strong>${esc(e.medName)}</strong>${e.source ? ` <small>[${esc(e.source)}]</small>` : ""}</td>
+                <td>${esc(e.dosage || "—")}</td>
+                <td>${esc(e.reason || "—")}${e.note ? `<br/><small>Ghi chú: ${esc(e.note)}</small>` : ""}</td>
+              </tr>`;
+            })
+            .join("");
+
+    const withdrawnRows =
+      withdrawn.length === 0
+        ? `<tr><td colspan="4" style="text-align:center;">Không có thuốc thu hồi trong ngày.</td></tr>`
+        : withdrawn
+            .map((e, idx) => {
+              const pt = getPatientById(e.patientId);
+              return `<tr>
+                <td>${idx + 1}</td>
+                <td><strong>${esc(pt ? pt.name : "—")}</strong><br/><small>${esc(formatRoomBed(pt))}</small></td>
+                <td><strong>${esc(e.medName)}</strong></td>
+                <td>${esc(e.reason || "—")}${e.note ? `<br/><small>Ghi chú: ${esc(e.note)}</small>` : ""}</td>
+              </tr>`;
+            })
+            .join("");
+
+    const nutDueRows =
+      nutDueList.length === 0
+        ? `<tr><td colspan="4" style="text-align:center;">Không có bệnh nhân đến hạn đánh giá dinh dưỡng trong ngày này.</td></tr>`
+        : nutDueList
+            .map(({ p, st }, idx) => {
+              const lastStr = st.hasAssessment ? `${S.formatDateVN(st.latest.date)} (${st.latest.score} điểm - chu kỳ ${st.evalInfo.intervalDays} ngày)` : "Chưa đánh giá";
+              return `<tr>
+                <td>${idx + 1}</td>
+                <td><strong>${esc(p.name)}</strong><br/><small>${esc(formatRoomBed(p))}</small></td>
+                <td>${esc(lastStr)}</td>
+                <td><strong>${esc(st.reminderLabel)}</strong></td>
+              </tr>`;
+            })
+            .join("");
+
+    const glPatients = state.db.patients.filter((p) => dayGl.some((g) => g.patientId === p.id));
+    const fmtGlCell = (logs) =>
+      logs.length === 0
+        ? "—"
+        : logs
+            .map((g) => {
+              const ev = S.evaluateGlucose(g.value, g.unit);
+              return `<strong>${ev.mmol}</strong> (${esc(g.time || "")}) — ${esc(S.formatGlucoseTreatment(g))}`;
+            })
+            .join("<br/>");
+    const glRows =
+      glPatients.length === 0
+        ? `<tr><td colspan="6" style="text-align:center;">Không có kết quả đường huyết mao mạch trong ngày.</td></tr>`
+        : glPatients
+            .map((p) => {
+              const pLogs = dayGl.filter((g) => g.patientId === p.id).sort((a, b) => (a.time || "").localeCompare(b.time || ""));
+              return `<tr>
+                <td><strong>${esc(p.name)}</strong><br/><small>${esc(formatRoomBed(p))}</small></td>
+                <td>${fmtGlCell(pLogs.filter((g) => g.slot === "06:00"))}</td>
+                <td>${fmtGlCell(pLogs.filter((g) => g.slot === "11:00"))}</td>
+                <td>${fmtGlCell(pLogs.filter((g) => g.slot === "17:00"))}</td>
+                <td>${fmtGlCell(pLogs.filter((g) => g.slot === "21:00"))}</td>
+                <td>${fmtGlCell(pLogs.filter((g) => !["06:00", "11:00", "17:00", "21:00"].includes(g.slot)))}</td>
+              </tr>`;
+            })
+            .join("");
+
+    const taskRows =
+      tasks.length === 0
+        ? `<tr><td colspan="5" style="text-align:center;">Không có công việc bàn giao thêm.</td></tr>`
+        : tasks
+            .map((t, idx) => {
+              const pt = t.patientId ? getPatientById(t.patientId) : null;
+              return `<tr>
+                <td>${idx + 1}</td>
+                <td>${t.done ? "☑ Đã xong" : "☐ Cần thực hiện"}</td>
+                <td>${esc(t.category || "")}</td>
+                <td>${pt ? esc(pt.name) : "Chung"}</td>
+                <td>${esc(t.title)}</td>
+              </tr>`;
+            })
+            .join("");
+
+    const vitalsRows =
+      state.db.patients.length === 0
+        ? `<tr><td colspan="4" style="text-align:center;">Chưa có bệnh nhân nào trong hệ thống.</td></tr>`
+        : state.db.patients
+            .map((p, idx) => {
+              const dvs = state.db.vitals
+                .filter((v) => v.patientId === p.id && v.date === dateStr)
+                .sort((a, b) => (a.time || "").localeCompare(b.time || ""));
+              const activeMeds = S.computePatientMedications(state.db.medEvents, p.id).active;
+              const vitalsTxt =
+                dvs.length === 0
+                  ? "Chưa đo trong ngày"
+                  : dvs
+                      .map((v) => {
+                        const ev = S.evaluateVitals(v.sys, v.dia, v.hr, v.rr, v.spo2, v.temp);
+                        const ext = formatVitalsExtraInline(v);
+                        return `${esc(v.time || "")} (${esc(v.session || "")}): HA ${v.sys}/${v.dia}, Mạch ${v.hr}${ext ? `, ${esc(ext)}` : ""} [${esc(ev.label)}]${v.note ? ` - ${esc(v.note)}` : ""}`;
+                      })
+                      .join("<br/>");
+              const medsTxt =
+                activeMeds.length === 0
+                  ? "—"
+                  : activeMeds.map((m) => `${esc(m.medName)}${m.dosage ? ` (${esc(m.dosage)})` : ""}`).join("; ");
+
+              return `<tr>
+                <td>${idx + 1}</td>
+                <td><strong>${esc(p.name)}</strong><br/><small>${esc(formatRoomBed(p))}</small></td>
+                <td>${vitalsTxt}</td>
+                <td>${medsTxt}</td>
+              </tr>`;
+            })
+            .join("");
+
+    $("printSheetArea").innerHTML = `
+      <div class="print-sheet">
+        <div class="print-header">
+          <div>
+            <div class="print-title">Phiếu Theo Dõi Điều Trị &amp; Bàn Giao Trong Ngày</div>
+            <div class="print-meta">Ngày: <strong>${S.formatDateVN(dateStr)}</strong> · Ca trực / Người lập: <strong>${esc(shiftAuthor)}</strong></div>
+          </div>
+          <div class="print-meta">In lúc: ${S.formatDateVN(S.formatDateISO(new Date()))} ${S.formatTimeHM(new Date())}</div>
+        </div>
+
+        <div class="print-section">
+          <h3>1. Thuốc mới thêm &amp; bàn giao trong ngày (${added.length})</h3>
+          <table class="print-table">
+            <thead><tr><th style="width:32px;">STT</th><th>Bệnh nhân</th><th>Tên thuốc</th><th>Liều dùng</th><th>Lý do thêm / Ghi chú</th></tr></thead>
+            <tbody>${addedRows}</tbody>
+          </table>
+        </div>
+
+        <div class="print-section">
+          <h3>2. Thuốc thu hồi / ngưng dùng trong ngày (${withdrawn.length})</h3>
+          <table class="print-table">
+            <thead><tr><th style="width:32px;">STT</th><th>Bệnh nhân</th><th>Tên thuốc thu hồi</th><th>Lý do thu hồi / Ghi chú</th></tr></thead>
+            <tbody>${withdrawnRows}</tbody>
+          </table>
+        </div>
+
+        <div class="print-section">
+          <h3>3. Nhắc đánh giá dinh dưỡng đến hạn / quá hạn (${nutDueList.length})</h3>
+          <table class="print-table">
+            <thead><tr><th style="width:32px;">STT</th><th>Bệnh nhân</th><th>Đánh giá gần nhất</th><th>Trạng thái nhắc lịch</th></tr></thead>
+            <tbody>${nutDueRows}</tbody>
+          </table>
+        </div>
+
+        <div class="print-section">
+          <h3>4. Theo dõi Đường huyết mao mạch &amp; Liều tiêm / Thuốc viên ngày ${S.formatDateVN(dateStr)} (mmol/L)</h3>
+          <table class="print-table">
+            <thead><tr><th>Bệnh nhân</th><th>06:00</th><th>11:00</th><th>17:00</th><th>21:00</th><th>Bất kỳ</th></tr></thead>
+            <tbody>${glRows}</tbody>
+          </table>
+        </div>
+
+        <div class="print-section">
+          <h3>5. Công việc &amp; Dặn dò bàn giao (${tasks.length})</h3>
+          <table class="print-table">
+            <thead><tr><th style="width:32px;">STT</th><th style="width:105px;">Trạng thái</th><th style="width:125px;">Phân loại</th><th style="width:125px;">Bệnh nhân</th><th>Nội dung bàn giao</th></tr></thead>
+            <tbody>${taskRows}</tbody>
+          </table>
+        </div>
+
+        <div class="print-section">
+          <h3>6. Tổng hợp theo dõi Huyết áp, Nhịp tim &amp; Đơn thuốc hiện tại</h3>
+          <table class="print-table">
+            <thead><tr><th style="width:32px;">STT</th><th style="width:140px;">Bệnh nhân</th><th>Kết quả đo sinh hiệu ngày ${S.formatDateVN(dateStr)}</th><th>Đơn thuốc đang dùng</th></tr></thead>
+            <tbody>${vitalsRows}</tbody>
+          </table>
+        </div>
+
+        <div class="print-signatures">
+          <div class="print-sign-box">
+            <strong>Người lập phiếu / Bàn giao</strong>
+            <div class="print-sign-space"></div>
+            <div>${esc(shiftAuthor)}</div>
+          </div>
+          <div class="print-sign-box">
+            <strong>Người nhận bàn giao / Xác nhận</strong>
+            <div class="print-sign-space"></div>
+            <div>(Ký và ghi rõ họ tên)</div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    window.print();
+  }
+
+  function printPatientTrackingSheet(patientId) {
+    const pt = getPatientById(patientId);
+    if (!pt) return;
+    const vitals = getPatientVitals(pt.id);
+    const glucoses = getPatientGlucose(pt.id);
+    const medSum = S.computePatientMedications(state.db.medEvents, pt.id);
+    const nutStatus = S.getPatientNutritionStatus(state.db.nutritionLogs, pt.id);
+
+    const activeRows =
+      medSum.active.length === 0
+        ? `<tr><td colspan="4" style="text-align:center;">Không có thuốc đang sử dụng.</td></tr>`
+        : medSum.active
+            .map(
+              (m, i) => `<tr>
+                <td>${i + 1}</td>
+                <td><strong>${esc(m.medName)}</strong>${m.source ? ` <small>[${esc(m.source)}]</small>` : ""}</td>
+                <td>${esc(m.dosage || "—")}</td>
+                <td>Từ ${S.formatDateVN(m.addedDate)}${m.reason ? ` · Lý do: ${esc(m.reason)}` : ""}</td>
+              </tr>`
+            )
+            .join("");
+
+    const medHistRows =
+      medSum.history.length === 0
+        ? `<tr><td colspan="5" style="text-align:center;">Chưa có lịch sử điều chỉnh thuốc.</td></tr>`
+        : medSum.history
+            .map(
+              (e) => `<tr>
+                <td>${S.formatDateVN(e.date)} ${esc(e.time || "")}</td>
+                <td><strong>${e.action === "ADD" ? "+ Thuốc thêm" : "− Thuốc thu hồi"}</strong></td>
+                <td>${esc(e.medName)}</td>
+                <td>${esc(e.dosage || "—")}</td>
+                <td>${esc(e.reason || "—")}${e.note ? ` (${esc(e.note)})` : ""}</td>
+              </tr>`
+            )
+            .join("");
+
+    const glRows =
+      glucoses.length === 0
+        ? `<tr><td colspan="6" style="text-align:center;">Chưa có dữ liệu đường huyết mao mạch.</td></tr>`
+        : glucoses
+            .map((g) => {
+              const ev = S.evaluateGlucose(g.value, g.unit);
+              return `<tr>
+                <td>${S.formatDateVN(g.date)} ${esc(g.time || "")}</td>
+                <td>${esc(g.slot || "Bất kỳ")}</td>
+                <td><strong>${ev.mmol} mmol/L</strong>${g.unit === "mg/dL" ? ` (${g.value} mg/dL)` : ""}</td>
+                <td>${esc(ev.label)}</td>
+                <td>${esc(S.formatGlucoseTreatment(g))}</td>
+                <td>${esc(g.note || "—")}</td>
+              </tr>`;
+            })
+            .join("");
+
+    const nutRows =
+      nutStatus.history.length === 0
+        ? `<tr><td colspan="5" style="text-align:center;">Chưa đánh giá dinh dưỡng.</td></tr>`
+        : nutStatus.history
+            .map((n) => {
+              const ev = S.evaluateNutritionScore(n.score);
+              return `<tr>
+                <td>${S.formatDateVN(n.date)}</td>
+                <td><strong>${n.score} điểm</strong></td>
+                <td>${esc(ev.shortLevel)} (nhắc sau ${ev.intervalDays} ngày)</td>
+                <td>${S.formatDateVN(n.nextDueDate || S.addDaysISO(n.date, ev.intervalDays))}</td>
+                <td>${esc(n.note || "—")}</td>
+              </tr>`;
+            })
+            .join("");
+
+    const vitalsRows =
+      vitals.length === 0
+        ? `<tr><td colspan="9" style="text-align:center;">Chưa có chỉ số sinh hiệu.</td></tr>`
+        : vitals
+            .map((v) => {
+              const ev = S.evaluateVitals(v.sys, v.dia, v.hr, v.rr, v.spo2, v.temp);
+              return `<tr>
+                <td>${S.formatDateVN(v.date)} ${esc(v.time || "")}</td>
+                <td>${esc(v.session || "")}</td>
+                <td><strong>${v.sys}/${v.dia}</strong></td>
+                <td><strong>${v.hr}</strong></td>
+                <td>${v.rr != null && v.rr !== "" ? v.rr : "—"}</td>
+                <td>${v.spo2 != null && v.spo2 !== "" ? `${v.spo2}%` : "—"}</td>
+                <td>${v.temp != null && v.temp !== "" ? `${v.temp}°C` : "—"}</td>
+                <td>${esc(ev.label)}</td>
+                <td>${esc(v.note || "—")}</td>
+              </tr>`;
+            })
+            .join("");
+
+    $("printSheetArea").innerHTML = `
+      <div class="print-sheet">
+        <div class="print-header">
+          <div>
+            <div class="print-title">Phiếu Theo Dõi Điều Trị Bệnh Nhân</div>
+            <div class="print-meta">Họ tên: <strong>${esc(pt.name)}</strong> · Phòng: <strong>${esc(pt.room || "—")}</strong> · Giường: <strong>${esc(pt.bed || "—")}</strong> · Giới: ${esc(pt.gender || "—")} · Năm sinh: ${esc(getAgeDisplay(pt.birthYear) || "—")}${pt.admissionDate ? ` · Vào viện: <strong>${S.formatDateVN(pt.admissionDate)}</strong>` : ""}${pt.deptAdmissionDate ? ` · Vào khoa: <strong>${S.formatDateVN(pt.deptAdmissionDate)}</strong>` : ""}</div>
+            <div class="print-meta">Chẩn đoán chính: <strong>${esc(pt.diagnosis || "—")}</strong>${pt.secondaryDiagnosis ? ` · Chẩn đoán phụ: <strong>${esc(pt.secondaryDiagnosis)}</strong>` : ""} · Tiền sử dị ứng: ${esc(pt.allergy || "Không ghi nhận")}</div>
+          </div>
+          <div class="print-meta">Ngày in: ${S.formatDateVN(S.formatDateISO(new Date()))}</div>
+        </div>
+
+        <div class="print-section">
+          <h3>1. Đơn thuốc hiện tại (${medSum.active.length} thuốc)</h3>
+          <table class="print-table">
+            <thead><tr><th style="width:32px;">STT</th><th>Tên thuốc</th><th>Liều dùng / Cách dùng</th><th>Lý do &amp; Thời gian</th></tr></thead>
+            <tbody>${activeRows}</tbody>
+          </table>
+        </div>
+
+        <div class="print-section">
+          <h3>2. Lịch sử Thêm &amp; Thu hồi thuốc (kèm lý do)</h3>
+          <table class="print-table">
+            <thead><tr><th style="width:110px;">Ngày giờ</th><th style="width:105px;">Loại</th><th>Tên thuốc</th><th>Liều dùng</th><th>Lý do / Ghi chú</th></tr></thead>
+            <tbody>${medHistRows}</tbody>
+          </table>
+        </div>
+
+        <div class="print-section">
+          <h3>3. Nhật ký Đường huyết mao mạch &amp; Liều tiêm / Thuốc viên</h3>
+          <table class="print-table">
+            <thead><tr><th style="width:110px;">Ngày giờ</th><th style="width:65px;">Khung giờ</th><th style="width:105px;">Đường huyết</th><th style="width:120px;">Đánh giá</th><th>Xử trí</th><th>Ghi chú</th></tr></thead>
+            <tbody>${glRows}</tbody>
+          </table>
+        </div>
+
+        <div class="print-section">
+          <h3>4. Đánh giá dinh dưỡng &amp; Lịch nhắc đánh giá lại</h3>
+          <table class="print-table">
+            <thead><tr><th style="width:95px;">Ngày</th><th style="width:70px;">Điểm</th><th style="width:165px;">Phân loại &amp; Chu kỳ</th><th style="width:105px;">Hẹn đánh giá lại</th><th>Nhận xét / Can thiệp</th></tr></thead>
+            <tbody>${nutRows}</tbody>
+          </table>
+        </div>
+
+        <div class="print-section">
+          <h3>5. Nhật ký theo dõi Sinh hiệu</h3>
+          <table class="print-table">
+            <thead><tr><th style="width:95px;">Ngày giờ</th><th style="width:52px;">Buổi</th><th style="width:72px;">HA</th><th style="width:48px;">Mạch</th><th style="width:45px;">NT</th><th style="width:48px;">SpO2</th><th style="width:48px;">t°</th><th style="width:120px;">Đánh giá</th><th>Ghi chú</th></tr></thead>
+            <tbody>${vitalsRows}</tbody>
+          </table>
+        </div>
+
+        <div class="print-signatures">
+          <div class="print-sign-box"></div>
+          <div class="print-sign-box">
+            <strong>Bác sĩ / Người theo dõi điều trị</strong>
+            <div class="print-sign-space"></div>
+            <div>(Ký và ghi rõ họ tên)</div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    window.print();
+  }
+
+  // CSV EXPORTERS
+  function exportPatientCsv(patientId) {
+    const pt = getPatientById(patientId);
+    if (!pt) return;
+    const vitals = getPatientVitals(pt.id);
+    const glucoses = getPatientGlucose(pt.id);
+    const rb = formatRoomBed(pt);
+    const headers = ["Loại dữ liệu", "Họ tên", "Phòng / Giường", "Ngày", "Giờ", "Buổi / Khung giờ", "Chỉ số", "Đánh giá", "Xử trí / Ghi chú"];
+    const rows = [];
+    for (const v of vitals) {
+      const ev = S.evaluateVitals(v.sys, v.dia, v.hr, v.rr, v.spo2, v.temp);
+      const ext = formatVitalsExtraInline(v);
+      rows.push(["Sinh hiệu", pt.name, rb, v.date, v.time || "", v.session || "", `HA ${v.sys}/${v.dia} mmHg; Mạch ${v.hr} l/p${ext ? `; ${ext}` : ""}`, ev.label, v.note || ""]);
+    }
+    for (const g of glucoses) {
+      const ev = S.evaluateGlucose(g.value, g.unit);
+      rows.push(["Đường huyết mao mạch", pt.name, rb, g.date, g.time || "", g.slot || "Bất kỳ", `${ev.mmol} mmol/L`, ev.label, `${S.formatGlucoseTreatment(g)}${g.note ? ` | ${g.note}` : ""}`]);
+    }
+    const safeName = pt.name.replace(/\s+/g, "_");
+    S.downloadCsv(`TheoDoi_${safeName}_${S.formatDateISO(new Date())}.csv`, headers, rows);
+    showToast("Đã xuất file CSV theo dõi của bệnh nhân.");
+  }
+
+  function exportAllVitalsCsv() {
+    const headers = ["Bệnh nhân", "Phòng / Giường", "Chẩn đoán chính", "Chẩn đoán phụ", "Ngày", "Giờ", "Buổi", "HA Tâm thu", "HA Tâm trương", "Nhịp tim", "Nhịp thở", "SpO2 (%)", "Nhiệt độ (°C)", "Đánh giá", "Ghi chú"];
+    const rows = state.db.vitals
+      .slice()
+      .sort((a, b) => `${b.date}T${b.time || ""}`.localeCompare(`${a.date}T${a.time || ""}`))
+      .map((v) => {
+        const pt = getPatientById(v.patientId);
+        const ev = S.evaluateVitals(v.sys, v.dia, v.hr, v.rr, v.spo2, v.temp);
+        return [pt ? pt.name : "—", formatRoomBed(pt), pt ? pt.diagnosis || "" : "", pt ? pt.secondaryDiagnosis || "" : "", v.date, v.time || "", v.session || "", v.sys, v.dia, v.hr, v.rr != null ? v.rr : "", v.spo2 != null ? v.spo2 : "", v.temp != null ? v.temp : "", ev.label, v.note || ""];
+      });
+    S.downloadCsv(`BaoCao_SinhHieu_${S.formatDateISO(new Date())}.csv`, headers, rows);
+    showToast("Đã xuất báo cáo Sinh hiệu (CSV).");
+  }
+
+  function exportAllGlucoseCsv() {
+    const headers = ["Bệnh nhân", "Phòng / Giường", "Ngày", "Giờ", "Khung giờ", "Giá trị gốc", "Đơn vị", "Quy đổi (mmol/L)", "Đánh giá", "Xử trí (Tiêm/Thuốc viên/Không tiêm)", "Ghi chú"];
+    const rows = (state.db.glucoseLogs || [])
+      .slice()
+      .sort((a, b) => `${b.date}T${b.time || ""}`.localeCompare(`${a.date}T${a.time || ""}`))
+      .map((g) => {
+        const pt = getPatientById(g.patientId);
+        const ev = S.evaluateGlucose(g.value, g.unit);
+        return [pt ? pt.name : "—", formatRoomBed(pt), g.date, g.time || "", g.slot || "Bất kỳ", g.value, g.unit || "mmol/L", ev.mmol, ev.label, S.formatGlucoseTreatment(g), g.note || ""];
+      });
+    S.downloadCsv(`BaoCao_DuongHuyetMaoMach_${S.formatDateISO(new Date())}.csv`, headers, rows);
+    showToast("Đã xuất báo cáo Đường huyết mao mạch (CSV).");
+  }
+
+  function exportAllMedsCsv() {
+    const headers = ["Bệnh nhân", "Phòng / Giường", "Ngày", "Giờ", "Hành động", "Tên thuốc", "Số viên", "Nguồn (Tủ trực/Lĩnh)", "Lý do", "Ghi chú bổ sung"];
+    const rows = state.db.medEvents
+      .slice()
+      .sort((a, b) => `${b.date}T${b.time || ""}`.localeCompare(`${a.date}T${a.time || ""}`))
+      .map((e) => {
+        const pt = getPatientById(e.patientId);
+        return [pt ? pt.name : "—", formatRoomBed(pt), e.date, e.time || "", e.action === "ADD" ? "Thuốc thêm" : "Thuốc thu hồi", e.medName, e.dosage || "", e.source || "", e.reason || "", e.note || ""];
+      });
+    S.downloadCsv(`BaoCao_ThuocThem_ThuHoi_${S.formatDateISO(new Date())}.csv`, headers, rows);
+    showToast("Đã xuất báo cáo Thêm & Thu hồi thuốc (CSV).");
+  }
+
+  function exportActiveMedsCsv() {
+    const headers = ["Bệnh nhân", "Phòng / Giường", "Chẩn đoán chính", "Chẩn đoán phụ", "Thuốc đang dùng", "Liều dùng", "Ngày bắt đầu", "Lý do chỉ định"];
+    const rows = [];
+    for (const p of state.db.patients) {
+      const rb = formatRoomBed(p);
+      const active = S.computePatientMedications(state.db.medEvents, p.id).active;
+      if (active.length === 0) {
+        rows.push([p.name, rb, p.diagnosis || "", p.secondaryDiagnosis || "", "(Không có thuốc đang dùng)", "", "", ""]);
+      } else {
+        for (const m of active) {
+          rows.push([p.name, rb, p.diagnosis || "", p.secondaryDiagnosis || "", m.medName, m.dosage || "", m.addedDate || "", m.reason || ""]);
+        }
+      }
+    }
+    S.downloadCsv(`DonThuocHienTai_${S.formatDateISO(new Date())}.csv`, headers, rows);
+    showToast("Đã xuất tổng hợp đơn thuốc hiện tại (CSV).");
+  }
+
+  function exportAllNutritionCsv() {
+    const headers = ["Bệnh nhân", "Phòng / Giường", "Ngày đánh giá", "Điểm dinh dưỡng", "Phân loại", "Chu kỳ nhắc (ngày)", "Ngày hẹn đánh giá lại", "Nhận xét / Can thiệp"];
+    const rows = (state.db.nutritionLogs || [])
+      .slice()
+      .sort((a, b) => (b.date || "").localeCompare(a.date || ""))
+      .map((n) => {
+        const pt = getPatientById(n.patientId);
+        const ev = S.evaluateNutritionScore(n.score);
+        return [pt ? pt.name : "—", formatRoomBed(pt), n.date, n.score, ev.level, ev.intervalDays, n.nextDueDate || S.addDaysISO(n.date, ev.intervalDays), n.note || ""];
+      });
+    S.downloadCsv(`BaoCao_DanhGiaDinhDuong_${S.formatDateISO(new Date())}.csv`, headers, rows);
+    showToast("Đã xuất báo cáo Đánh giá dinh dưỡng (CSV).");
+  }
+
+  function exportHandoverDayCsv() {
+    const d = state.handoverDate;
+    const headers = ["Ngày", "Mục", "Bệnh nhân", "Chi tiết", "Trạng thái / Đánh giá"];
+    const rows = [];
+
+    for (const e of state.db.medEvents.filter((x) => x.date === d)) {
+      const pt = getPatientById(e.patientId);
+      rows.push([
+        d,
+        e.action === "ADD" ? "Thuốc thêm" : "Thuốc thu hồi",
+        pt ? pt.name : "—",
+        `${e.medName}${e.dosage ? ` (${e.dosage})` : ""}${e.reason ? ` — Lý do: ${e.reason}` : ""}`,
+        e.time || "",
+      ]);
+    }
+    for (const g of (state.db.glucoseLogs || []).filter((x) => x.date === d)) {
+      const pt = getPatientById(g.patientId);
+      const ev = S.evaluateGlucose(g.value, g.unit);
+      rows.push([
+        d,
+        `Đường huyết (${g.slot || g.time || ""})`,
+        pt ? pt.name : "—",
+        `${ev.mmol} mmol/L · ${S.formatGlucoseTreatment(g)}${g.note ? ` · ${g.note}` : ""}`,
+        ev.label,
+      ]);
+    }
+    for (const p of state.db.patients) {
+      const st = S.getPatientNutritionStatus(state.db.nutritionLogs, p.id, d);
+      if (st.needsAction) {
+        rows.push([d, "Nhắc đánh giá dinh dưỡng", p.name, st.hasAssessment ? `Lần trước ${st.latest.score} điểm (${st.latest.date})` : "Chưa đánh giá", st.reminderLabel]);
+      }
+    }
+    for (const t of state.db.tasks.filter((x) => x.date === d)) {
+      const pt = t.patientId ? getPatientById(t.patientId) : null;
+      rows.push([d, `Bàn giao: ${t.category}`, pt ? pt.name : "Chung", t.title, t.done ? "Đã xong" : "Chưa xong"]);
+    }
+    for (const p of state.db.patients) {
+      const dvs = state.db.vitals.filter((v) => v.patientId === p.id && v.date === d);
+      if (dvs.length === 0) {
+        rows.push([d, "Sinh hiệu", p.name, "Chưa đo trong ngày", "Cần đo"]);
+      } else {
+        for (const v of dvs) {
+          const ev = S.evaluateVitals(v.sys, v.dia, v.hr, v.rr, v.spo2, v.temp);
+          const ext = formatVitalsExtraInline(v);
+          rows.push([d, `Sinh hiệu (${v.time || ""})`, p.name, `HA ${v.sys}/${v.dia} mmHg · Mạch ${v.hr} l/p${ext ? ` · ${ext}` : ""}${v.note ? ` · ${v.note}` : ""}`, ev.label]);
+        }
+      }
+    }
+
+    S.downloadCsv(`BanGiaoNgay_${d}.csv`, headers, rows);
+    showToast(`Đã xuất báo cáo bàn giao ngày ${S.formatDateVN(d)} (CSV).`);
+  }
+
+  // EVENT BINDINGS
+  function bindEvents() {
+    // Sidebar & Mobile Bottom navigation
+    document.querySelectorAll(".nav-item, .mbn-item").forEach((btn) => {
+      btn.addEventListener("click", () => switchView(btn.dataset.view));
+    });
+    document.querySelectorAll("[data-goto]").forEach((btn) => {
+      btn.addEventListener("click", () => switchView(btn.dataset.goto));
+    });
+
+    $("btnOpenSidebar").addEventListener("click", openMobileSidebar);
+    $("btnCloseSidebar").addEventListener("click", closeMobileSidebar);
+    $("sidebarBackdrop").addEventListener("click", closeMobileSidebar);
+    $("btnToggleSidebar").addEventListener("click", () => {
+      const next = !$("sidebar").classList.contains("collapsed");
+      setSidebarCollapsed(next);
+    });
+
+    // Topbar actions
+    $("btnStartRound").addEventListener("click", () => openRoundModal(state.selectedPatientId));
+    $("btnAddPatient").addEventListener("click", () => openPatientModal(null));
+    $("btnQuickRecord").addEventListener("click", () => openModal("quickRecordModal"));
+    $("btnDashAddNutrition").addEventListener("click", () => openNutritionModal(null));
+    $("dashInOutDateInput").addEventListener("change", (e) => {
+      state.dashInOutDate = e.target.value || S.formatDateISO(new Date());
+      renderDashboardInOutLists();
+    });
+    $("btnDashInOutToday").addEventListener("click", () => {
+      state.dashInOutDate = S.formatDateISO(new Date());
+      renderDashboardInOutLists();
+    });
+
+    // Quick record modal choices
+    $("quickChoiceVitals").addEventListener("click", () => {
+      closeModal("quickRecordModal");
+      openVitalsModal(state.selectedPatientId);
+    });
+    $("quickChoiceGlucose").addEventListener("click", () => {
+      closeModal("quickRecordModal");
+      openGlucoseModal(state.selectedPatientId);
+    });
+    $("quickChoiceAddMed").addEventListener("click", () => {
+      closeModal("quickRecordModal");
+      openMedModal("ADD", state.selectedPatientId);
+    });
+    $("quickChoiceWithdrawMed").addEventListener("click", () => {
+      closeModal("quickRecordModal");
+      openMedModal("WITHDRAW", state.selectedPatientId);
+    });
+    $("quickChoiceNutrition").addEventListener("click", () => {
+      closeModal("quickRecordModal");
+      openNutritionModal(state.selectedPatientId);
+    });
+    $("quickChoiceTask").addEventListener("click", () => {
+      closeModal("quickRecordModal");
+      openTaskModal(state.selectedPatientId);
+    });
+
+    // Close modals
+    document.querySelectorAll("[data-close-modal]").forEach((btn) => {
+      btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
+    });
+    document.querySelectorAll(".modal-backdrop").forEach((bg) => {
+      bg.addEventListener("click", (e) => {
+        if (e.target === bg) bg.classList.add("hidden");
+      });
+    });
+
+    // Clear sample banner
+    $("btnClearSampleData").addEventListener("click", () => {
+      if (confirm("Xóa 3 bệnh nhân mẫu để bắt đầu nhập dữ liệu bệnh nhân thật của bạn?")) {
+        state.db = S.createEmptyDatabase();
+        saveDb();
+        switchView("dashboard");
+        showToast("Đã xóa dữ liệu mẫu. Bạn có thể thêm bệnh nhân thật ngay bây giờ.");
+      }
+    });
+
+    // Patient search & filters
+    $("patientSearchInput").addEventListener("input", (e) => {
+      state.patientSearch = e.target.value;
+      renderPatientsList();
+    });
+    $("patientFilterPills").addEventListener("click", (e) => {
+      const btn = e.target.closest(".pill");
+      if (!btn) return;
+      state.patientFilter = btn.dataset.filter;
+      $("patientFilterPills").querySelectorAll(".pill").forEach((p) => p.classList.toggle("active", p === btn));
+      renderPatientsList();
+    });
+    $("roomFilterBar").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-room-filter]");
+      if (!btn) return;
+      state.selectedRoom = btn.dataset.roomFilter;
+      renderPatientsList();
+    });
+
+    // Patient detail buttons
+    $("btnBackToPatients").addEventListener("click", () => switchView("patients"));
+    $("btnEditCurrentPatient").addEventListener("click", () => openPatientModal(getPatientById(state.selectedPatientId)));
+    $("btnPrintPatientSheet").addEventListener("click", () => printPatientTrackingSheet(state.selectedPatientId));
+    $("btnExportPatientCsv").addEventListener("click", () => exportPatientCsv(state.selectedPatientId));
+    $("btnDeleteCurrentPatient").addEventListener("click", () => {
+      openDischargeModal(state.selectedPatientId);
+    });
+
+    // Discharge modal actions
+    $("btnDischargePrintPdf").addEventListener("click", () => {
+      const pid = $("dischargePatientIdInput").value;
+      if (pid) printPatientTrackingSheet(pid);
+    });
+    $("btnDischargeExportCsv").addEventListener("click", () => {
+      const pid = $("dischargePatientIdInput").value;
+      if (pid) exportPatientCsv(pid);
+    });
+    $("btnConfirmDischarge").addEventListener("click", () => {
+      const pid = $("dischargePatientIdInput").value;
+      if (pid) dischargeAndRemovePatient(pid);
+    });
+
+    $("btnDetailStartRound").addEventListener("click", () => openRoundModal(state.selectedPatientId));
+    $("btnPatientHistoryNewRound").addEventListener("click", () => openRoundModal(state.selectedPatientId));
+    $("btnDetailAddVitals").addEventListener("click", () => openVitalsModal(state.selectedPatientId));
+    $("btnDetailAddGlucose").addEventListener("click", () => openGlucoseModal(state.selectedPatientId));
+    $("btnGlucoseTableAdd").addEventListener("click", () => openGlucoseModal(state.selectedPatientId));
+    $("btnDetailAddMed").addEventListener("click", () => openMedModal("ADD", state.selectedPatientId));
+    $("btnDetailWithdrawMed").addEventListener("click", () => openMedModal("WITHDRAW", state.selectedPatientId));
+    $("btnDetailAddNutrition").addEventListener("click", () => openNutritionModal(state.selectedPatientId));
+    $("btnNutritionCardAdd").addEventListener("click", () => openNutritionModal(state.selectedPatientId));
+    $("btnDetailOpenScores").addEventListener("click", () => {
+      state.scorePatientId = state.selectedPatientId || "";
+      state.scoreCheckedIds.clear();
+      applyPatientDefaultsToScore();
+      switchView("scores");
+    });
+    $("btnDetailAddTask").addEventListener("click", () => openTaskModal(state.selectedPatientId));
+
+    // Clinical Scores view bindings
+    $("scorePatientSelect").addEventListener("change", (e) => {
+      state.scorePatientId = e.target.value;
+      state.scoreCheckedIds.clear();
+      applyPatientDefaultsToScore();
+      renderScoresView();
+    });
+    $("scoresMenuList").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-select-score]");
+      if (!btn) return;
+      state.activeScoreId = btn.dataset.selectScore;
+      state.scoreCheckedIds.clear();
+      applyPatientDefaultsToScore();
+      renderScoresView();
+    });
+    $("scoreCriteriaList").addEventListener("change", (e) => {
+      const chk = e.target.closest("[data-score-criterion]");
+      if (!chk) return;
+      const cid = chk.dataset.scoreCriterion;
+      const scoreDef = getActiveChecklistScore();
+      if (!scoreDef) return;
+      const item = scoreDef.criteria.find((c) => c.id === cid);
+      if (chk.checked) {
+        if (item && item.group) {
+          scoreDef.criteria.filter((c) => c.group === item.group).forEach((c) => state.scoreCheckedIds.delete(c.id));
+        }
+        state.scoreCheckedIds.add(cid);
+      } else {
+        state.scoreCheckedIds.delete(cid);
+      }
+      renderScoresView();
+    });
+    ["calcCreatInput", "calcCreatUnit", "calcAgeInput", "calcGenderSelect", "calcWeightInput", "calcHeightInput"].forEach((id) => {
+      $(id).addEventListener("input", updateEgfrBmiDisplay);
+      $(id).addEventListener("change", updateEgfrBmiDisplay);
+    });
+    $("btnResetScore").addEventListener("click", () => {
+      if (state.activeScoreId === "egfr_bmi") {
+        $("calcCreatInput").value = "";
+        $("calcWeightInput").value = "";
+        $("calcHeightInput").value = "";
+        updateEgfrBmiDisplay();
+      } else {
+        state.scoreCheckedIds.clear();
+        renderScoresView();
+      }
+    });
+    $("btnCopyScore").addEventListener("click", () => {
+      const obj = buildActiveScoreSummaryObj();
+      if (!obj) {
+        showToast("Vui lòng nhập thông số trước khi copy.");
+        return;
+      }
+      const pt = state.scorePatientId ? getPatientById(state.scorePatientId) : null;
+      const prefix = pt ? `${pt.name} — ` : "";
+      copyTextToClipboard(`${prefix}${obj.scoreName}: ${obj.scoreDisplay} (${obj.level}). ${obj.summary}`, "Đã copy kết quả thang điểm.");
+    });
+    $("btnSaveScoreToPatient").addEventListener("click", () => {
+      if (!state.scorePatientId) {
+        showToast("Vui lòng chọn bệnh nhân ở ô phía trên trước khi lưu vào hồ sơ.");
+        $("scorePatientSelect").focus();
+        return;
+      }
+      const obj = buildActiveScoreSummaryObj();
+      if (!obj) {
+        showToast("Vui lòng nhập đầy đủ thông số trước khi lưu.");
+        return;
+      }
+      const now = new Date();
+      state.db.scoreLogs = state.db.scoreLogs || [];
+      state.db.scoreLogs.push(
+        Object.assign(
+          {
+            id: S.generateId("sc"),
+            patientId: state.scorePatientId,
+            date: S.formatDateISO(now),
+            time: S.formatTimeHM(now),
+            createdAt: now.toISOString(),
+          },
+          obj
+        )
+      );
+      state.db.meta.isSampleData = false;
+      saveDb();
+      renderScoresView();
+      const pt = getPatientById(state.scorePatientId);
+      showToast(`Đã lưu kết quả ${obj.scoreName} (${obj.scoreDisplay}) vào hồ sơ ${pt ? pt.name : ""}.`);
+    });
+
+    // Chart range tabs
+    $("chartRangeTabs").addEventListener("click", (e) => {
+      const btn = e.target.closest(".pill");
+      if (!btn) return;
+      state.chartDays = btn.dataset.days === "all" ? "all" : Number(btn.dataset.days);
+      $("chartRangeTabs").querySelectorAll(".pill").forEach((p) => p.classList.toggle("active", p === btn));
+      renderPatientDetail();
+    });
+
+    $("btnRoundsExportVitals").addEventListener("click", () => openExportVitalsModal(state.roundsDate));
+    $("btnPatientsExportVitals").addEventListener("click", () => openExportVitalsModal(S.formatDateISO(new Date())));
+
+    // Export / Copy DHST modal bindings
+    $("exportVitalsDateInput").addEventListener("change", refreshExportVitalsModal);
+    $("exportVitalsRoomSelect").addEventListener("change", refreshExportVitalsModal);
+    $("exportVitalsOnlyMeasured").addEventListener("change", refreshExportVitalsModal);
+    $("exportVitalsSessionPills").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-ev-session]");
+      if (!btn) return;
+      state.exportVitalsSession = btn.dataset.evSession;
+      refreshExportVitalsModal();
+    });
+    $("btnCopyVitalsText").addEventListener("click", () => {
+      const { text, count } = buildExportVitalsPlainText();
+      if (count === 0) {
+        showToast("Chưa có dữ liệu DHST trong khung giờ này để copy.");
+        return;
+      }
+      copyTextToClipboard(text, `Đã copy DHST của ${count} bệnh nhân — sẵn sàng gửi điều dưỡng!`);
+    });
+    $("btnExportVitalsDoc").addEventListener("click", () => {
+      const { count, dateStr, sessLabel } = buildExportVitalsPlainText();
+      if (count === 0) {
+        showToast("Chưa có dữ liệu DHST trong khung giờ này.");
+        return;
+      }
+      S.downloadDoc(`DHST_${dateStr}.doc`, buildExportVitalsTableHtml(true), `DHST ${sessLabel} ${S.formatDateVN(dateStr)}`);
+      showToast(`Đã tải file Word DHST (${count} bệnh nhân).`);
+    });
+    $("btnExportVitalsPrint").addEventListener("click", () => {
+      const { count } = buildExportVitalsPlainText();
+      if (count === 0) {
+        showToast("Chưa có dữ liệu DHST trong khung giờ này.");
+        return;
+      }
+      $("printSheetArea").innerHTML = buildExportVitalsTableHtml(false);
+      window.print();
+    });
+    $("btnExportVitalsCsv").addEventListener("click", () => {
+      const { results, dateStr } = getExportVitalsRows();
+      if (results.length === 0) {
+        showToast("Chưa có dữ liệu DHST trong khung giờ này.");
+        return;
+      }
+      const headers = ["Phòng / Giường", "Họ và tên", "Ngày", "Giờ", "Buổi", "HA Tâm thu", "HA Tâm trương", "Mạch (l/p)", "Nhịp thở (l/p)", "SpO2 (%)", "Nhiệt độ (°C)"];
+      const rows = [];
+      for (const item of results) {
+        const rb = formatRoomBed(item.patient);
+        if (item.readings.length === 0) {
+          rows.push([rb, item.patient.name, dateStr, "", "", "", "", "", "", "", ""]);
+        } else {
+          for (const v of item.readings) {
+            rows.push([rb, item.patient.name, v.date, v.time || "", v.session || S.guessSession(v.time), v.sys, v.dia, v.hr, v.rr != null ? v.rr : "", v.spo2 != null ? v.spo2 : "", v.temp != null ? v.temp : ""]);
+          }
+        }
+      }
+      S.downloadCsv(`DHST_${dateStr}.csv`, headers, rows);
+      showToast(`Đã tải file CSV DHST (${results.length} bệnh nhân).`);
+    });
+
+    // Daily Rounds view controls
+    $("roundsDateInput").addEventListener("change", (e) => {
+      state.roundsDate = e.target.value || S.formatDateISO(new Date());
+      renderRoundsView();
+    });
+    $("btnRoundsToday").addEventListener("click", () => {
+      state.roundsDate = S.formatDateISO(new Date());
+      renderRoundsView();
+    });
+    $("btnRoundsNewEntry").addEventListener("click", () => openRoundModal(null));
+    $("roundsHisFilter").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-his-filter]");
+      if (!btn) return;
+      state.roundsHisFilter = btn.dataset.hisFilter;
+      renderRoundsView();
+    });
+    $("btnCopyAllRounds").addEventListener("click", () => {
+      const rounds = getRoundsForDate(state.roundsDate, state.roundsHisFilter);
+      if (rounds.length === 0) {
+        showToast("Không có y lệnh nào để copy.");
+        return;
+      }
+      const text = rounds.map((r) => formatRoundAsPlainText(r)).join("\n\n");
+      copyTextToClipboard(text, `Đã copy toàn bộ ${rounds.length} y lệnh đi buồng để dán vào phần mềm BV!`);
+    });
+    $("btnExportRoundsDoc").addEventListener("click", exportRoundsDoc);
+    $("btnPrintRounds").addEventListener("click", printRoundsSheet);
+    $("btnExportRoundsCsv").addEventListener("click", exportRoundsCsv);
+
+    // Rounding Modal bindings
+    $("roundPatientSelect").addEventListener("change", refreshRoundPatientContext);
+    $("btnRoundAddMedRow").addEventListener("click", () => addRoundAddedMedRow());
+    $("btnRoundAddRemoveRow").addEventListener("click", () => addRoundRemovedMedRow());
+    $("roundModal").addEventListener("click", (e) => {
+      const remBtn = e.target.closest("[data-remove-round-row]");
+      if (remBtn) {
+        const row = remBtn.closest(".round-med-row, .round-remove-row");
+        if (row) row.remove();
+        return;
+      }
+      const remDate = e.target.closest("[data-remove-med-date]");
+      if (remDate) {
+        remDate.remove();
+      }
+    });
+    $("roundModal").addEventListener("change", (e) => {
+      const extraDate = e.target.closest(".round-extra-date-input");
+      if (!extraDate || !extraDate.value) return;
+      const iso = extraDate.value;
+      const strip = extraDate.closest(".round-date-strip");
+      const pillsWrap = strip && strip.querySelector(".round-date-pills");
+      if (!pillsWrap) return;
+      if (!pillsWrap.querySelector(`[data-remove-med-date="${iso}"]`)) {
+        const parts = iso.split("-");
+        const shortLbl = parts.length === 3 ? `${parts[2]}/${parts[1]}` : iso;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "date-pill-btn active";
+        btn.dataset.removeMedDate = iso;
+        btn.title = "Bấm để bỏ ngày này";
+        btn.textContent = `${shortLbl} ×`;
+        pillsWrap.appendChild(btn);
+      }
+      extraDate.value = "";
+    });
+    $("roundLabChips").addEventListener("click", (e) => {
+      const chip = e.target.closest("[data-lab-chip]");
+      if (!chip) return;
+      const val = chip.dataset.labChip;
+      const box = $("roundLabsInput");
+      const cur = box.value.trim();
+      if (!cur) box.value = val;
+      else if (!cur.toLowerCase().includes(val.toLowerCase())) box.value = `${cur}, ${val}`;
+      box.focus();
+    });
+    $("roundConsultChips").addEventListener("click", (e) => {
+      const chip = e.target.closest("[data-consult-chip]");
+      if (!chip) return;
+      const val = chip.dataset.consultChip;
+      const box = $("roundConsultInput");
+      const cur = box.value.trim();
+      if (!cur) box.value = val;
+      else if (!cur.toLowerCase().includes(val.toLowerCase())) box.value = `${cur}; ${val}`;
+      box.focus();
+    });
+    $("roundDischargeCheck").addEventListener("change", (e) => {
+      $("roundDischargeDetails").classList.toggle("hidden", !e.target.checked);
+      if (e.target.checked && !$("roundDischargeDateInput").value) {
+        $("roundDischargeDateInput").value = S.addDaysISO(S.formatDateISO(new Date()), 2);
+      }
+    });
+    $("btnClearCurrentDischargePlan").addEventListener("click", () => {
+      const pid = $("roundPatientSelect").value;
+      const pt = getPatientById(pid);
+      if (!pt) return;
+      pt.plannedDischargeDate = "";
+      pt.dischargeNote = "";
+      for (const r of state.db.roundLogs || []) {
+        if (r.patientId === pt.id && r.dischargePlan && r.dischargePlan.planned) {
+          r.dischargePlan = { planned: false, date: "", note: "" };
+        }
+      }
+      $("roundDischargeCheck").checked = false;
+      $("roundDischargeDetails").classList.add("hidden");
+      $("roundDischargeDateInput").value = "";
+      $("roundDischargeNoteInput").value = "";
+      saveDb();
+      refreshRoundPatientContext();
+      renderAll();
+      showToast(`Đã xóa kế hoạch ra viện của ${pt.name}.`);
+    });
+    $("roundForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      saveCurrentRound(false);
+    });
+    $("btnSaveRoundAndNext").addEventListener("click", () => saveCurrentRound(true));
+
+    // Handover view controls
+    $("handoverDateInput").addEventListener("change", (e) => {
+      state.handoverDate = e.target.value || S.formatDateISO(new Date());
+      renderHandover();
+    });
+    $("btnHandoverToday").addEventListener("click", () => {
+      state.handoverDate = S.formatDateISO(new Date());
+      renderHandover();
+    });
+    $("handoverShiftInput").addEventListener("input", (e) => {
+      localStorage.setItem(SHIFT_AUTHOR_KEY, e.target.value);
+    });
+    $("btnAddHandoverTask").addEventListener("click", () => openTaskModal("", state.handoverDate));
+    $("btnPrintHandover").addEventListener("click", printDailyHandoverSheet);
+    $("btnExportHandoverCsv").addEventListener("click", exportHandoverDayCsv);
+
+    // Consolidated handover selection & export controls
+    $("handoverCatFilter").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-handover-cat]");
+      if (!btn) return;
+      state.handoverCatFilter = btn.dataset.handoverCat;
+      renderHandover();
+    });
+    $("btnSelectAllTasks").addEventListener("click", () => {
+      const d = state.handoverDate;
+      state.db.tasks.filter((t) => t.date === d).forEach((t) => state.selectedTaskIds.add(t.id));
+      renderHandover();
+    });
+    $("btnSelectPendingTasks").addEventListener("click", () => {
+      const d = state.handoverDate;
+      state.selectedTaskIds = new Set(state.db.tasks.filter((t) => t.date === d && !t.done).map((t) => t.id));
+      renderHandover();
+    });
+    $("btnClearSelectedTasks").addEventListener("click", () => {
+      state.selectedTaskIds.clear();
+      renderHandover();
+    });
+    $("btnExportSelectedDoc").addEventListener("click", exportSelectedHandoverDoc);
+    $("btnPrintSelectedHandover").addEventListener("click", printSelectedHandoverSheet);
+    $("btnExportSelectedCsv").addEventListener("click", exportSelectedHandoverCsv);
+
+    // Reports & Backup buttons
+    $("btnQuickExportJson").addEventListener("click", () => {
+      S.downloadJson(`DiBuong_Backup_${S.formatDateISO(new Date())}.json`, state.db);
+      showToast("Đã tải file sao lưu JSON.");
+    });
+    $("btnExportBackupJson").addEventListener("click", () => {
+      S.downloadJson(`DiBuong_Backup_${S.formatDateISO(new Date())}.json`, state.db);
+      showToast("Đã tải file sao lưu JSON.");
+    });
+    $("btnExportAllVitalsCsv").addEventListener("click", exportAllVitalsCsv);
+    $("btnExportAllGlucoseCsv").addEventListener("click", exportAllGlucoseCsv);
+    $("btnExportAllMedsCsv").addEventListener("click", exportAllMedsCsv);
+    $("btnExportActiveMedsCsv").addEventListener("click", exportActiveMedsCsv);
+    $("btnExportAllNutritionCsv").addEventListener("click", exportAllNutritionCsv);
+
+    $("importJsonInput").addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(String(reader.result));
+          if (!parsed || !Array.isArray(parsed.patients)) {
+            throw new Error("Cấu trúc file JSON không hợp lệ.");
+          }
+          if (!confirm(`Khôi phục ${parsed.patients.length} bệnh nhân từ file "${file.name}"? Dữ liệu hiện tại trên trình duyệt sẽ được thay thế.`)) {
+            return;
+          }
+          state.db = S.normalizeDatabase(parsed);
+          state.db.meta.isSampleData = false;
+          saveDb();
+          switchView("dashboard");
+          showToast("Khôi phục dữ liệu thành công!");
+        } catch (err) {
+          alert("Không thể đọc file JSON: " + err.message);
+        } finally {
+          e.target.value = "";
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    $("btnLoadSampleData").addEventListener("click", () => {
+      if (!confirm("Nạp lại 3 bệnh nhân mẫu để thử nghiệm? Dữ liệu hiện tại sẽ bị thay thế.")) return;
+      state.db = S.createSampleDatabase();
+      saveDb();
+      switchView("dashboard");
+      showToast("Đã nạp dữ liệu mẫu.");
+    });
+
+    $("btnResetAllData").addEventListener("click", () => {
+      if (!confirm("Xóa TOÀN BỘ bệnh nhân, sinh hiệu, đường huyết, dinh dưỡng, thuốc và bàn giao trên trình duyệt này?")) return;
+      state.db = S.createEmptyDatabase();
+      saveDb();
+      switchView("dashboard");
+      showToast("Đã xóa toàn bộ dữ liệu.");
+    });
+
+    // Auth Login & Cloud Sync events
+    $("authLoginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const email = $("authEmailInput").value.trim();
+      const password = $("authPasswordInput").value;
+      const btn = $("btnLoginSubmit");
+      const errBox = $("authErrorBox");
+      errBox.classList.add("hidden");
+      btn.disabled = true;
+      btn.textContent = "Đang đăng nhập...";
+
+      const res = await S.SupabaseAuth.signIn(email, password);
+      btn.disabled = false;
+      btn.textContent = "Đăng nhập";
+
+      if (!res.ok) {
+        errBox.textContent = res.error;
+        errBox.classList.remove("hidden");
+        return;
+      }
+
+      hideAuthGate();
+      updateStorageIndicator(false);
+      await syncWithCloudNow(true);
+      switchView("dashboard");
+      showToast(`Chào mừng ${res.session.user.email}! Dữ liệu đã sẵn sàng.`);
+    });
+
+    $("btnSyncNow").addEventListener("click", async () => {
+      const btn = $("btnSyncNow");
+      btn.disabled = true;
+      btn.textContent = "Đang đồng bộ...";
+      await syncWithCloudNow(false);
+      btn.disabled = false;
+      btn.textContent = "Đồng bộ";
+    });
+
+    $("btnLogout").addEventListener("click", async () => {
+      if (!confirm("Đăng xuất khỏi tài khoản và xóa bộ nhớ tạm bệnh nhân trên trình duyệt này?")) return;
+      await S.SupabaseAuth.signOut(true);
+      state.db = S.createEmptyDatabase();
+      updateStorageIndicator(false);
+      if (S.SupabaseConfig.isConfigured()) {
+        showAuthGate();
+      } else {
+        switchView("dashboard");
+      }
+      showToast("Đã đăng xuất an toàn.");
+    });
+
+    // Cloud config buttons
+    $("btnSaveCloudConfig").addEventListener("click", async () => {
+      const url = $("supabaseUrlInput").value.trim();
+      const key = $("supabaseKeyInput").value.trim();
+      if (!url || !key) {
+        showToast("Vui lòng nhập đầy đủ Supabase URL và Anon Key.");
+        return;
+      }
+      S.SupabaseConfig.set(url, key);
+      const session = await S.SupabaseAuth.ensureValidSession();
+      if (!session) {
+        renderReportsConfig();
+        showAuthGate("Đã lưu cấu hình Supabase. Hãy đăng nhập bằng tài khoản bạn đã tạo trên Supabase để đồng bộ dữ liệu.");
+        return;
+      }
+      const res = await S.syncToSupabaseIfConfigured(state.db);
+      updateStorageIndicator(res.synced, res.syncedAt);
+      renderReportsConfig();
+      showToast(res.synced ? "Kết nối và đồng bộ Supabase thành công!" : "Đã lưu cấu hình Cloud (chưa kết nối được ngay — kiểm tra bảng SQL hoặc mạng).");
+    });
+
+    $("btnClearCloudConfig").addEventListener("click", async () => {
+      await S.SupabaseAuth.signOut(false);
+      S.SupabaseConfig.clear();
+      updateStorageIndicator(false);
+      renderReportsConfig();
+      showToast("Đã chuyển về chế độ lưu cục bộ.");
+    });
+
+    // FORM SUBMISSIONS
+    // 1. Patient form
+    $("patientAdmissionDateInput").addEventListener("change", (e) => {
+      if (e.target.value && !$("patientDeptDateInput").value) {
+        $("patientDeptDateInput").value = e.target.value;
+      }
+    });
+
+    $("patientForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const id = $("patientIdInput").value;
+      const payload = {
+        name: $("patientNameInput").value.trim(),
+        bed: $("patientBedInput").value.trim(),
+        room: $("patientRoomInput").value.trim(),
+        birthYear: $("patientYearInput").value ? Number($("patientYearInput").value) : null,
+        gender: $("patientGenderInput").value,
+        admissionDate: $("patientAdmissionDateInput").value || "",
+        deptAdmissionDate: $("patientDeptDateInput").value || "",
+        diagnosis: $("patientDiagnosisInput").value.trim(),
+        secondaryDiagnosis: $("patientSecondaryDiagnosisInput").value.trim(),
+        allergy: $("patientAllergyInput").value.trim(),
+        notes: $("patientNotesInput").value.trim(),
+      };
+      if (!payload.name) return;
+
+      if (id) {
+        const existing = getPatientById(id);
+        if (existing) Object.assign(existing, payload);
+        showToast(`Đã cập nhật hồ sơ ${payload.name}.`);
+      } else {
+        const newPt = Object.assign({ id: S.generateId("pt"), createdAt: new Date().toISOString() }, payload);
+        state.db.patients.push(newPt);
+        state.selectedPatientId = newPt.id;
+        showToast(`Đã thêm bệnh nhân ${payload.name}.`);
+      }
+      state.db.meta.isSampleData = false;
+      saveDb();
+      closeModal("patientModal");
+      renderAll();
+    });
+
+    // 2. Vitals form
+    ["vitalsSysInput", "vitalsDiaInput", "vitalsHrInput", "vitalsRrInput", "vitalsSpo2Input", "vitalsTempInput"].forEach((id) => {
+      $(id).addEventListener("input", updateVitalsLiveAlert);
+    });
+    $("vitalsTimeInput").addEventListener("change", (e) => {
+      $("vitalsSessionSelect").value = S.guessSession(e.target.value);
+    });
+
+    $("vitalsForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const rrVal = $("vitalsRrInput").value;
+      const spo2Val = $("vitalsSpo2Input").value;
+      const tempVal = $("vitalsTempInput").value;
+      const rec = {
+        id: S.generateId("vt"),
+        patientId: $("vitalsPatientSelect").value,
+        date: $("vitalsDateInput").value,
+        time: $("vitalsTimeInput").value,
+        session: $("vitalsSessionSelect").value,
+        sys: Number($("vitalsSysInput").value),
+        dia: Number($("vitalsDiaInput").value),
+        hr: Number($("vitalsHrInput").value),
+        rr: rrVal !== "" ? Number(rrVal) : null,
+        spo2: spo2Val !== "" ? Number(spo2Val) : null,
+        temp: tempVal !== "" ? Number(tempVal) : null,
+        note: $("vitalsNoteInput").value.trim(),
+      };
+      state.db.vitals.push(rec);
+      state.db.meta.isSampleData = false;
+      saveDb();
+      closeModal("vitalsModal");
+      const ext = formatVitalsExtraInline(rec);
+      showToast(`Đã lưu sinh hiệu: HA ${rec.sys}/${rec.dia} · Mạch ${rec.hr}${ext ? ` · ${ext}` : ""}.`);
+      renderAll();
+    });
+
+    // 3. Capillary Glucose form
+    $("glucoseSlotChips").addEventListener("click", (e) => {
+      const chip = e.target.closest(".chip");
+      if (!chip) return;
+      setGlucoseSlot(chip.dataset.slot);
+    });
+    $("glucoseTxTypeGroup").addEventListener("click", (e) => {
+      const btn = e.target.closest(".mode-btn");
+      if (!btn) return;
+      setGlucoseTxType(btn.dataset.tx);
+    });
+    $("glucoseValueInput").addEventListener("input", updateGlucoseLiveAlert);
+    $("glucoseUnitSelect").addEventListener("change", updateGlucoseLiveAlert);
+
+    $("glucoseForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const value = Number($("glucoseValueInput").value);
+      if (!value || value <= 0) return;
+      const rec = {
+        id: S.generateId("gl"),
+        patientId: $("glucosePatientSelect").value,
+        date: $("glucoseDateInput").value,
+        time: $("glucoseTimeInput").value,
+        slot: $("glucoseSlotInput").value || "Bất kỳ",
+        value,
+        unit: $("glucoseUnitSelect").value || "mmol/L",
+        treatmentType: $("glucoseTxTypeInput").value || "none",
+        treatmentDetail: $("glucoseTxDetailInput").value.trim(),
+        note: $("glucoseNoteInput").value.trim(),
+      };
+      state.db.glucoseLogs = state.db.glucoseLogs || [];
+      state.db.glucoseLogs.push(rec);
+      state.db.meta.isSampleData = false;
+      saveDb();
+      closeModal("glucoseModal");
+      const ev = S.evaluateGlucose(rec.value, rec.unit);
+      showToast(`Đã lưu đường huyết ${ev.mmol} mmol/L (${rec.slot}).`);
+      renderAll();
+    });
+
+    // 4. Nutrition Assessment form
+    $("nutritionScoreSelector").addEventListener("click", (e) => {
+      const btn = e.target.closest(".score-btn");
+      if (!btn) return;
+      $("nutritionScoreInput").value = btn.dataset.score;
+      updateNutritionPreview();
+    });
+    $("nutritionDateInput").addEventListener("change", updateNutritionPreview);
+    $("nutritionPatientSelect").addEventListener("change", refreshNutritionModalHint);
+
+    $("nutritionForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const targetPatientId = $("nutritionPatientSelect").value;
+      const score = Number($("nutritionScoreInput").value);
+      const dateVal = $("nutritionDateInput").value;
+      const ev = S.evaluateNutritionScore(score);
+      const nextDueDate = S.addDaysISO(dateVal, ev.intervalDays);
+
+      // Replace previous nutrition assessment(s) for this patient with the new one
+      state.db.nutritionLogs = (state.db.nutritionLogs || []).filter((n) => n.patientId !== targetPatientId);
+      state.db.nutritionLogs.push({
+        id: S.generateId("nt"),
+        patientId: targetPatientId,
+        date: dateVal,
+        score,
+        intervalDays: ev.intervalDays,
+        nextDueDate,
+        note: $("nutritionNoteInput").value.trim(),
+        createdAt: new Date().toISOString(),
+      });
+      state.db.meta.isSampleData = false;
+      saveDb();
+      closeModal("nutritionModal");
+      showToast(`Đã cập nhật đánh giá dinh dưỡng (${score} điểm). Nhắc đánh giá lại vào ${S.formatDateVN(nextDueDate)}.`);
+      renderAll();
+    });
+
+    // 5. Medication form (ADD / WITHDRAW + explicit Reason chips)
+    $("btnModeAddMed").addEventListener("click", () => setMedModalMode("ADD"));
+    $("btnModeWithdrawMed").addEventListener("click", () => setMedModalMode("WITHDRAW"));
+    $("medPatientSelect").addEventListener("change", () => refreshWithdrawDropdown());
+    $("withdrawActiveMedSelect").addEventListener("change", (e) => {
+      if (e.target.value) $("medNameInput").value = e.target.value;
+    });
+    $("medReasonChips").addEventListener("click", (e) => {
+      const chip = e.target.closest(".chip");
+      if (!chip) return;
+      const text = chip.dataset.reasonChip;
+      const input = $("medReasonInput");
+      const current = input.value.trim();
+      if (!current) {
+        input.value = text;
+      } else if (!current.toLowerCase().includes(text.toLowerCase())) {
+        input.value = `${current}; ${text}`;
+      }
+      input.focus();
+    });
+
+    $("medForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const action = $("medActionTypeInput").value;
+      const patientId = $("medPatientSelect").value;
+      const medName = $("medNameInput").value.trim();
+      const dosage = action === "ADD" ? $("medDosageInput").value.trim() : "";
+      const sources = [];
+      if (action === "ADD") {
+        if ($("medSourceTuTruc").checked) sources.push("Tủ trực");
+        if ($("medSourceLinh").checked) sources.push("Lĩnh");
+      }
+      const source = sources.join(" + ");
+      const date = $("medDateInput").value;
+      const time = $("medTimeInput").value;
+      const reason = $("medReasonInput").value.trim();
+      const note = $("medNoteInput").value.trim();
+      if (!medName || !patientId || !reason) return;
+
+      const ev = {
+        id: S.generateId("md"),
+        patientId,
+        action,
+        medName,
+        dosage,
+        source,
+        date,
+        time,
+        reason,
+        note,
+        createdAt: new Date().toISOString(),
+      };
+      state.db.medEvents.push(ev);
+
+      if ($("medAutoHandoverCheck").checked) {
+        const srcTag = source ? ` [${source}]` : "";
+        const taskTitle =
+          action === "ADD"
+            ? `Bàn giao thuốc mới thêm: ${medName}${dosage ? ` (${dosage})` : ""}${srcTag} — Lý do: ${reason}`
+            : `Thu hồi thuốc: ${medName} — Lý do: ${reason}`;
+        const newTaskId = S.generateId("tk");
+        state.db.tasks.push({
+          id: newTaskId,
+          date,
+          patientId,
+          categories: [action === "ADD" ? "Thuốc mới bàn giao" : "Thu hồi thuốc"],
+          category: action === "ADD" ? "Thuốc mới bàn giao" : "Thu hồi thuốc",
+          priority: "high",
+          title: taskTitle,
+          done: false,
+          createdAt: new Date().toISOString(),
+        });
+        if (date === state.handoverDate) state.selectedTaskIds.add(newTaskId);
+      }
+
+      state.db.meta.isSampleData = false;
+      saveDb();
+      closeModal("medModal");
+      showToast(action === "ADD" ? `Đã thêm thuốc ${medName} vào đơn hiện tại.` : `Đã thu hồi thuốc ${medName} khỏi đơn hiện tại.`);
+      renderAll();
+    });
+
+    // 6. Handover task form
+    $("taskForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const title = $("taskTitleInput").value.trim();
+      if (!title) return;
+      const selectedCats = Array.from(
+        $("taskCategoryGroup").querySelectorAll('input[type="checkbox"]:checked')
+      ).map((chk) => chk.value);
+      const categories = selectedCats.length > 0 ? selectedCats : ["Theo dõi bệnh nhân"];
+      const newTaskId = S.generateId("tk");
+      const taskDate = $("taskDateInput").value;
+      state.db.tasks.push({
+        id: newTaskId,
+        date: taskDate,
+        patientId: $("taskPatientSelect").value || "",
+        categories,
+        category: categories.join(", "),
+        priority: $("taskPrioritySelect").value,
+        title,
+        done: false,
+        createdAt: new Date().toISOString(),
+      });
+      if (taskDate === state.handoverDate) state.selectedTaskIds.add(newTaskId);
+      state.db.meta.isSampleData = false;
+      saveDb();
+      closeModal("taskModal");
+      showToast("Đã thêm công việc bàn giao.");
+      renderAll();
+    });
+
+    // Delegated clicks inside mainContent
+    $("mainContent").addEventListener("click", (e) => {
+      if (e.target.closest("[data-scroll-inout]")) {
+        const card = $("dashboardInOutCard");
+        if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+        return;
+      }
+
+      const editRoundBtn = e.target.closest("[data-edit-round]");
+      if (editRoundBtn) {
+        e.stopPropagation();
+        openRoundModalForEdit(editRoundBtn.dataset.editRound);
+        return;
+      }
+
+      const startRoundBtn = e.target.closest("[data-start-round]");
+      if (startRoundBtn) {
+        e.stopPropagation();
+        openRoundModal(startRoundBtn.dataset.startRound);
+        return;
+      }
+
+      const toggleHisBtn = e.target.closest("[data-toggle-round-his]");
+      if (toggleHisBtn) {
+        const rd = (state.db.roundLogs || []).find((x) => x.id === toggleHisBtn.dataset.toggleRoundHis);
+        if (rd) {
+          rd.hisEntered = !rd.hisEntered;
+          saveDb();
+          renderAll();
+        }
+        return;
+      }
+
+      const copyRoundBtn = e.target.closest("[data-copy-round]");
+      if (copyRoundBtn) {
+        const rd = (state.db.roundLogs || []).find((x) => x.id === copyRoundBtn.dataset.copyRound);
+        if (rd) copyTextToClipboard(formatRoundAsPlainText(rd), "Đã copy y lệnh bệnh nhân — sẵn sàng dán (Ctrl+V) vào phần mềm BV!");
+        return;
+      }
+
+      const delRoundBtn = e.target.closest("[data-delete-round]");
+      if (delRoundBtn) {
+        if (!confirm("Xóa lượt đi buồng này khỏi sổ y lệnh? (Các dữ liệu DHST/thuốc đã lưu trong hồ sơ vẫn giữ nguyên.)")) return;
+        state.db.roundLogs = (state.db.roundLogs || []).filter((x) => x.id !== delRoundBtn.dataset.deleteRound);
+        saveDb();
+        showToast("Đã xóa lượt đi buồng.");
+        renderAll();
+        return;
+      }
+
+      const addInRoom = e.target.closest("[data-add-patient-room]");
+      if (addInRoom) {
+        openPatientModal(null, addInRoom.dataset.addPatientRoom);
+        return;
+      }
+
+      const dischargeBtn = e.target.closest("[data-discharge-patient]");
+      if (dischargeBtn) {
+        e.stopPropagation();
+        openDischargeModal(dischargeBtn.dataset.dischargePatient);
+        return;
+      }
+
+      const quickNut = e.target.closest("[data-quick-nutrition]");
+      if (quickNut) {
+        e.stopPropagation();
+        openNutritionModal(quickNut.dataset.quickNutrition);
+        return;
+      }
+
+      const quickVitals = e.target.closest("[data-quick-vitals]");
+      if (quickVitals) {
+        e.stopPropagation();
+        openVitalsModal(quickVitals.dataset.quickVitals);
+        return;
+      }
+
+      const quickGl = e.target.closest("[data-quick-glucose]");
+      if (quickGl) {
+        e.stopPropagation();
+        openGlucoseModal(quickGl.dataset.quickGlucose);
+        return;
+      }
+
+      const withdrawBtn = e.target.closest("[data-withdraw-drug]");
+      if (withdrawBtn) {
+        openMedModal("WITHDRAW", state.selectedPatientId, withdrawBtn.dataset.withdrawDrug);
+        return;
+      }
+
+      const delVital = e.target.closest("[data-delete-vital]");
+      if (delVital) {
+        if (!confirm("Xóa lần đo huyết áp/nhịp tim này?")) return;
+        state.db.vitals = state.db.vitals.filter((v) => v.id !== delVital.dataset.deleteVital);
+        saveDb();
+        showToast("Đã xóa bản ghi sinh hiệu.");
+        renderAll();
+        return;
+      }
+
+      const delGl = e.target.closest("[data-delete-glucose]");
+      if (delGl) {
+        if (!confirm("Xóa kết quả đường huyết mao mạch này?")) return;
+        state.db.glucoseLogs = (state.db.glucoseLogs || []).filter((g) => g.id !== delGl.dataset.deleteGlucose);
+        saveDb();
+        showToast("Đã xóa kết quả đường huyết.");
+        renderAll();
+        return;
+      }
+
+      const delScore = e.target.closest("[data-delete-score]");
+      if (delScore) {
+        if (!confirm("Xóa kết quả thang điểm này?")) return;
+        state.db.scoreLogs = (state.db.scoreLogs || []).filter((s) => s.id !== delScore.dataset.deleteScore);
+        saveDb();
+        showToast("Đã xóa kết quả thang điểm.");
+        renderAll();
+        return;
+      }
+
+      const delNut = e.target.closest("[data-delete-nutrition]");
+      if (delNut) {
+        if (!confirm("Xóa lần đánh giá dinh dưỡng này? Lịch nhắc sẽ tự động cập nhật lại.")) return;
+        state.db.nutritionLogs = (state.db.nutritionLogs || []).filter((n) => n.id !== delNut.dataset.deleteNutrition);
+        saveDb();
+        showToast("Đã xóa bản ghi đánh giá dinh dưỡng.");
+        renderAll();
+        return;
+      }
+
+      const delMed = e.target.closest("[data-delete-med-event]");
+      if (delMed) {
+        if (!confirm("Xóa sự kiện thuốc này? Đơn thuốc hiện tại sẽ tự động tính toán lại.")) return;
+        state.db.medEvents = state.db.medEvents.filter((m) => m.id !== delMed.dataset.deleteMedEvent);
+        saveDb();
+        showToast("Đã xóa bản ghi thuốc và cập nhật lại đơn hiện tại.");
+        renderAll();
+        return;
+      }
+
+      const toggleDoneBtn = e.target.closest("[data-toggle-task-done]");
+      if (toggleDoneBtn) {
+        const task = state.db.tasks.find((t) => t.id === toggleDoneBtn.dataset.toggleTaskDone);
+        if (task) {
+          task.done = !task.done;
+          saveDb();
+          renderAll();
+        }
+        return;
+      }
+
+      const delTask = e.target.closest("[data-delete-task]");
+      if (delTask) {
+        if (!confirm("Xóa công việc?")) return;
+        state.selectedTaskIds.delete(delTask.dataset.deleteTask);
+        state.db.tasks = state.db.tasks.filter((t) => t.id !== delTask.dataset.deleteTask);
+        saveDb();
+        showToast("Đã xóa công việc.");
+        renderAll();
+        return;
+      }
+
+      const openPt = e.target.closest("[data-open-patient]");
+      if (openPt) {
+        e.preventDefault();
+        switchView("patient-detail", openPt.dataset.openPatient);
+      }
+    });
+
+    // Checkbox delegation for selecting handover tasks to include in consolidated file
+    $("mainContent").addEventListener("change", (e) => {
+      const selChk = e.target.closest("[data-select-task]");
+      if (!selChk) return;
+      const tid = selChk.dataset.selectTask;
+      if (selChk.checked) state.selectedTaskIds.add(tid);
+      else state.selectedTaskIds.delete(tid);
+      renderHandover();
+    });
+  }
+
+  // Initialization
+  async function init() {
+    bindEvents();
+    try {
+      if (localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1") {
+        setSidebarCollapsed(true);
+      }
+    } catch (_) {}
+    const cfg = S.SupabaseConfig.get();
+
+    if (cfg && cfg.requireLogin) {
+      const session = await S.SupabaseAuth.ensureValidSession();
+      if (!session) {
+        updateStorageIndicator(false);
+        showAuthGate();
+        return;
+      }
+      hideAuthGate();
+      updateStorageIndicator(false);
+      await syncWithCloudNow(true);
+      switchView("dashboard");
+      return;
+    }
+
+    hideAuthGate();
+    updateStorageIndicator(false);
+    switchView("dashboard");
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();
