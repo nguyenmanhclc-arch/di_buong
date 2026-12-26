@@ -789,7 +789,7 @@
             const glHtml = latestGl
               ? `<span class="badge ${evalGl.severity === "danger" ? "badge-danger" : evalGl.severity === "warning" ? "badge-warning" : "badge-purple"}">ĐM ${evalGl.mmol} mmol/L</span>`
               : "";
-            const unmeasuredTag = !measuredToday
+            const unmeasuredTag = !measuredToday && latest
               ? `<span class="badge badge-info">Chưa đo HA hôm nay</span>`
               : "";
 
@@ -1121,7 +1121,7 @@
                   <div class="ward-diag-line"><strong>${esc(p.diagnosis || "Chưa cập nhật")}</strong></div>
                   ${p.secondaryDiagnosis ? `<div class="ward-diag-sub">${esc(p.secondaryDiagnosis)}</div>` : ""}
                 </td>
-                <td class="ward-cell-vitals" style="min-width:185px;">${vitalsCell}</td>
+                <td class="ward-cell-vitals${latest ? "" : " ward-vitals-empty"}" style="min-width:185px;">${vitalsCell}</td>
                 <td class="ward-cell-glucose${latestGl ? "" : " ward-cell-empty"}" style="width:76px;">${glCell}</td>
                 <td class="ward-cell-meta" style="min-width:145px;">
                   <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">

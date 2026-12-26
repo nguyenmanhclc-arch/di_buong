@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="styles.css?v=16" />
+  <link rel="stylesheet" href="styles.css?v=17" />
 </head>
 <body>
   <!-- AUTH LOGIN GATE (Shown automatically when Supabase Cloud is configured and user is not logged in) -->
@@ -1413,7 +1413,7 @@
       <div class="modal-header">
         <div>
           <h3 id="roundModalTitle">Phiếu Đi Buồng &amp; Ghi Y Lệnh</h3>
-          <p class="muted">Chỉ cần điền những mục có phát sinh — tự động lưu vào hồ sơ bệnh nhân &amp; tổng hợp ra Sổ Y lệnh</p>
+          <p class="muted modal-header-sub">Chỉ cần điền những mục có phát sinh — tự động lưu vào hồ sơ bệnh nhân &amp; tổng hợp ra Sổ Y lệnh</p>
         </div>
         <button class="icon-btn" data-close-modal="roundModal">✕</button>
       </div>
@@ -1566,9 +1566,9 @@
             </div>
           </div>
         </div>
-        <div class="modal-footer">
+        <div class="modal-footer round-modal-footer">
           <button type="button" class="btn btn-outline" data-close-modal="roundModal">Hủy</button>
-          <button type="button" class="btn btn-secondary" id="btnSaveRoundAndNext">Lưu &amp; Khám BN tiếp theo →</button>
+          <button type="button" class="btn btn-secondary" id="btnSaveRoundAndNext"><span class="desktop-inline">Lưu &amp; Khám BN tiếp theo →</span><span class="mobile-inline">Lưu &amp; BN tiếp →</span></button>
           <button type="submit" class="btn btn-primary" id="btnSaveRound">Lưu phiếu đi buồng</button>
         </div>
       </form>
@@ -1641,6 +1641,6 @@
   <script src="storage.js?v=14"></script>
   <script src="charts.js"></script>
   <script src="scores.js"></script>
-  <script src="app.js?v=16"></script>
+  <script src="app.js?v=17"></script>
 </body>
 </html>
