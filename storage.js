@@ -624,6 +624,7 @@
       roundLogs: [],
       scoreLogs: [],
       dischargedLogs: [],
+      dismissedPriorityByDate: {},
     };
   }
 
@@ -641,6 +642,10 @@
       roundLogs: Array.isArray(obj.roundLogs) ? obj.roundLogs : [],
       scoreLogs: Array.isArray(obj.scoreLogs) ? obj.scoreLogs : [],
       dischargedLogs: Array.isArray(obj.dischargedLogs) ? obj.dischargedLogs : [],
+      dismissedPriorityByDate:
+        obj.dismissedPriorityByDate && typeof obj.dismissedPriorityByDate === "object"
+          ? obj.dismissedPriorityByDate
+          : {},
     };
   }
 

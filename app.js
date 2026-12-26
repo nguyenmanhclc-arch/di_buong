@@ -33,6 +33,100 @@
     "Điều chỉnh liều",
   ];
 
+  // Cấu hình sơ đồ phòng & 66 giường của khoa (2 tầng: Tầng 2 & Tầng 3)
+  const WARD_ROOMS_CONFIG = [
+    // Tầng 2
+    { room: "201", floor: 2, tier: "vip", tierLabel: "VIP", beds: [1, 2] },
+    { room: "202", floor: 2, tier: "vip", tierLabel: "VIP", beds: [3, 4] },
+    { room: "203", floor: 2, tier: "standard", tierLabel: "Thường", beds: [5, 6, 7, 8] },
+    { room: "204", floor: 2, tier: "standard", tierLabel: "Thường", beds: [9, 10, 11, 12] },
+    { room: "205", floor: 2, tier: "emergency", tierLabel: "Cấp cứu", beds: [13, 14] },
+    { room: "206", floor: 2, tier: "standard", tierLabel: "Thường", beds: [15, 16, 17, 18] },
+    { room: "207", floor: 2, tier: "standard", tierLabel: "Thường", beds: [19, 20, 21, 22] },
+    { room: "208", floor: 2, tier: "standard", tierLabel: "Thường", beds: [23, 24, 25, 26] },
+    { room: "209", floor: 2, tier: "standard", tierLabel: "Thường", beds: [27, 28, 29, 30] },
+    { room: "210", floor: 2, tier: "standard", tierLabel: "Thường", beds: [31, 32, 33, 34] },
+    // Tầng 3
+    { room: "301", floor: 3, tier: "vip", tierLabel: "VIP", beds: [35, 36] },
+    { room: "302", floor: 3, tier: "vip", tierLabel: "VIP", beds: [37, 38] },
+    { room: "303", floor: 3, tier: "standard", tierLabel: "Thường", beds: [39, 40, 41, 42] },
+    { room: "305", floor: 3, tier: "standard", tierLabel: "Thường", beds: [43, 44, 45, 46] },
+    { room: "306", floor: 3, tier: "standard", tierLabel: "Thường", beds: [47, 48, 49, 50] },
+    { room: "307", floor: 3, tier: "standard", tierLabel: "Thường", beds: [51, 52, 53, 54, 55, 56, 57, 58] },
+    { room: "308", floor: 3, tier: "standard", tierLabel: "Thường", beds: [59, 60, 61, 62] },
+    { room: "309", floor: 3, tier: "standard", tierLabel: "Thường", beds: [63, 64, 65, 66] },
+  ];
+
+  function getRoomConfig(roomStr) {
+    const raw = String(roomStr || "").trim();
+    if (!raw) return null;
+    const num = raw.replace(/^(phòng|phong|p\.?)\s*/i, "").trim().toLowerCase();
+    return WARD_ROOMS_CONFIG.find((r) => r.room.toLowerCase() === num) || null;
+  }
+
+  function formatBedDisplayCode(bedNum) {
+    const n = Number(bedNum);
+    if (!Number.isFinite(n)) return String(bedNum || "");
+    return String(n);
+  }
+
+  function normalizeRoomCode(roomStr) {
+    const cfg = getRoomConfig(roomStr);
+    if (cfg) return cfg.room;
+    return String(roomStr || "").trim();
+  }
+
+  function getBaseBedNumber(bedStr) {
+    const cleaned = formatBedNumber(bedStr);
+    if (!cleaned) return null;
+    const m = cleaned.match(/^(\d+)(?:\.\d+)?$/);
+    return m ? Number(m[1]) : null;
+  }
+
+  function getPatientBedOrderKey(pt) {
+    const day = pt.deptAdmissionDate || pt.admissionDate || (pt.createdAt ? String(pt.createdAt).slice(0, 10) : "9999-12-31");
+    const ts = pt.createdAt || "";
+    return `${day}|${ts}|${pt.id || ""}`;
+  }
+
+  function getPatientEffectiveBed(pt) {
+    if (!pt || !pt.bed || !String(pt.bed).trim()) return "";
+    const baseNum = getBaseBedNumber(pt.bed);
+    if (baseNum == null) return formatBedNumber(pt.bed);
+
+    if (!pt.id || !state.db || !Array.isArray(state.db.patients)) {
+      const cleaned = formatBedNumber(pt.bed);
+      return cleaned.includes(".") ? cleaned : String(baseNum);
+    }
+
+    const myRoom = normalizeRoomCode(pt.room);
+    const sameBedPatients = state.db.patients.filter((other) => {
+      if (normalizeRoomCode(other.room) !== myRoom) return false;
+      return getBaseBedNumber(other.bed) === baseNum;
+    });
+
+    if (sameBedPatients.length <= 1) return String(baseNum);
+
+    sameBedPatients.sort((a, b) => getPatientBedOrderKey(a).localeCompare(getPatientBedOrderKey(b)));
+    const idx = sameBedPatients.findIndex((x) => x.id === pt.id);
+    if (idx <= 0) return String(baseNum);
+    return `${baseNum}.${idx}`;
+  }
+
+  function comparePatientBeds(a, b) {
+    const ea = getPatientEffectiveBed(a);
+    const eb = getPatientEffectiveBed(b);
+    if (ea && !eb) return -1;
+    if (!ea && eb) return 1;
+    const pa = ea.split(".").map((x) => Number(x));
+    const pb = eb.split(".").map((x) => Number(x));
+    if (Number.isFinite(pa[0]) && Number.isFinite(pb[0])) {
+      if (pa[0] !== pb[0]) return pa[0] - pb[0];
+      return (pa[1] || 0) - (pb[1] || 0);
+    }
+    return ea.localeCompare(eb, "vi", { numeric: true, sensitivity: "base" });
+  }
+
   const state = {
     db: S.LocalStorageAdapter.load(),
     currentView: "dashboard",
@@ -214,9 +308,9 @@
       const r = pt.room.trim();
       parts.push(/^p(\.|hòng)/i.test(r) ? r : `Phòng ${r}`);
     }
-    if (pt.bed && pt.bed.trim()) {
-      const b = pt.bed.trim();
-      parts.push(/^g(\.|iường)/i.test(b) ? b : `Giường ${b}`);
+    const effBed = getPatientEffectiveBed(pt);
+    if (effBed) {
+      parts.push(/^g(\.|iường)/i.test(effBed) ? effBed : `Giường ${effBed}`);
     }
     if (parts.length > 0) return parts.join(" · ");
     return pt.code || "";
@@ -251,9 +345,9 @@
       const r = pt.room.trim().replace(/^(phòng|p\.?)\s*/i, "").trim();
       parts.push(r ? `P.${r}` : pt.room.trim());
     }
-    if (pt.bed && pt.bed.trim()) {
-      const b = formatBedNumber(pt.bed);
-      if (b) parts.push(`G${b}`);
+    const effBed = getPatientEffectiveBed(pt);
+    if (effBed) {
+      parts.push(`G${effBed}`);
     }
     return parts.length > 0 ? parts.join(" · ") : pt.code || "";
   }
@@ -627,46 +721,66 @@
 
     // Priority Patients List
     const priorityEl = $("dashboardPriorityList");
+    const dismissedMap = state.db.dismissedPriorityByDate || {};
+    const dismissedTodayIds = new Set(Array.isArray(dismissedMap[today]) ? dismissedMap[today] : []);
+    const visiblePriority = enriched.filter((x) => !dismissedTodayIds.has(x.patient.id));
+    const hiddenPriorityCount = enriched.length - visiblePriority.length;
+
     if (enriched.length === 0) {
       priorityEl.innerHTML = `<div class="empty-state">Chưa có bệnh nhân nào. Nhấn <strong>“Thêm bệnh nhân”</strong> ở góc trên để bắt đầu.</div>`;
+    } else if (visiblePriority.length === 0) {
+      priorityEl.innerHTML = `
+        <div class="empty-state">
+          Đã xử lý / ẩn toàn bộ bệnh nhân cần lưu ý hôm nay.
+          <div style="margin-top:8px;">
+            <button type="button" class="btn btn-xs btn-outline" data-restore-priority-today>Hiện lại ${hiddenPriorityCount} bệnh nhân</button>
+          </div>
+        </div>
+      `;
     } else {
-      enriched.sort((a, b) => b.score - a.score || a.patient.name.localeCompare(b.patient.name, "vi"));
-      priorityEl.innerHTML = enriched
-        .map(({ patient, latest, evalRes, latestGl, evalGl, measuredToday }) => {
-          const worstSev =
-            (evalRes && evalRes.severity === "danger") || (evalGl && evalGl.severity === "danger")
-              ? "danger"
-              : (evalRes && evalRes.severity === "warning") || (evalGl && evalGl.severity === "warning")
-              ? "warning"
-              : "normal";
-          const vitalsHtml = latest
-            ? `<span class="badge badge-neutral">HA ${latest.sys}/${latest.dia}</span>
-               <span class="badge badge-neutral">Mạch ${latest.hr}</span>
-               ${severityBadgeHtml(evalRes)}`
-            : `<span class="badge badge-neutral">Chưa đo HA</span>`;
-          const glHtml = latestGl
-            ? `<span class="badge ${evalGl.severity === "danger" ? "badge-danger" : evalGl.severity === "warning" ? "badge-warning" : "badge-purple"}">ĐM ${evalGl.mmol} mmol/L</span>`
-            : "";
-          const unmeasuredTag = !measuredToday
-            ? `<span class="badge badge-info">Chưa đo HA hôm nay</span>`
-            : "";
+      visiblePriority.sort((a, b) => b.score - a.score || a.patient.name.localeCompare(b.patient.name, "vi"));
+      const restoreBarHtml =
+        hiddenPriorityCount > 0
+          ? `<div class="dash-restore-bar"><span>Đã xóa khỏi mục lưu ý hôm nay: ${hiddenPriorityCount} BN</span><button type="button" class="btn-link-inline" data-restore-priority-today>Hiện lại</button></div>`
+          : "";
+      priorityEl.innerHTML =
+        visiblePriority
+          .map(({ patient, latest, evalRes, latestGl, evalGl, measuredToday }) => {
+            const worstSev =
+              (evalRes && evalRes.severity === "danger") || (evalGl && evalGl.severity === "danger")
+                ? "danger"
+                : (evalRes && evalRes.severity === "warning") || (evalGl && evalGl.severity === "warning")
+                ? "warning"
+                : "normal";
+            const vitalsHtml = latest
+              ? `<span class="badge badge-neutral">HA ${latest.sys}/${latest.dia}</span>
+                 <span class="badge badge-neutral">Mạch ${latest.hr}</span>
+                 ${severityBadgeHtml(evalRes)}`
+              : `<span class="badge badge-neutral">Chưa đo HA</span>`;
+            const glHtml = latestGl
+              ? `<span class="badge ${evalGl.severity === "danger" ? "badge-danger" : evalGl.severity === "warning" ? "badge-warning" : "badge-purple"}">ĐM ${evalGl.mmol} mmol/L</span>`
+              : "";
+            const unmeasuredTag = !measuredToday
+              ? `<span class="badge badge-info">Chưa đo HA hôm nay</span>`
+              : "";
 
-          const rb = formatRoomBedCompact(patient);
-          return `
-            <div class="priority-item status-${worstSev}" data-open-patient="${esc(patient.id)}">
-              <div style="min-width:0;flex:1;">
-                <div class="priority-name">${patientPrefixBadgesHtml(patient)}${esc(patient.name)} ${rb ? `<span class="bed-pill bed-pill-inline">${esc(rb)}</span>` : ""}</div>
-                <div class="priority-meta">${esc(patient.diagnosis || "Chưa ghi chẩn đoán chính")}</div>
+            const rb = formatRoomBedCompact(patient);
+            return `
+              <div class="priority-item status-${worstSev}" data-open-patient="${esc(patient.id)}">
+                <div style="min-width:0;flex:1;">
+                  <div class="priority-name">${patientPrefixBadgesHtml(patient)}${esc(patient.name)} ${rb ? `<span class="bed-pill bed-pill-inline">${esc(rb)}</span>` : ""}</div>
+                  <div class="priority-meta">${esc(patient.diagnosis || "Chưa ghi chẩn đoán chính")}</div>
+                </div>
+                <div class="vitals-inline">
+                  ${unmeasuredTag}
+                  ${vitalsHtml}
+                  ${glHtml}
+                  <button type="button" class="inout-del-btn" data-dismiss-priority="${esc(patient.id)}" title="Xóa khỏi mục cần lưu ý hôm nay (giữ nguyên bệnh nhân trong buồng)" aria-label="Xóa khỏi cần lưu ý hôm nay">×</button>
+                </div>
               </div>
-              <div class="vitals-inline">
-                ${unmeasuredTag}
-                ${vitalsHtml}
-                ${glHtml}
-              </div>
-            </div>
-          `;
-        })
-        .join("");
+            `;
+          })
+          .join("") + restoreBarHtml;
     }
 
     // Today's Med Changes
@@ -680,7 +794,7 @@
           const isAdd = ev.action === "ADD";
           return `
             <div class="timeline-item type-${ev.action}" style="cursor:pointer;" data-open-patient="${esc(ev.patientId)}">
-              <div>
+              <div style="flex:1;min-width:0;">
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                   <span class="badge ${isAdd ? "badge-normal" : "badge-danger"}">${isAdd ? "+ Thuốc thêm" : "− Thuốc thu hồi"}</span>
                   <strong>${esc(ev.medName)}</strong>
@@ -691,6 +805,7 @@
                 ${ev.reason ? `<div class="med-meta"><strong>Lý do:</strong> ${esc(ev.reason)}</div>` : ""}
                 ${ev.note ? `<div class="med-meta">Ghi chú: ${esc(ev.note)}</div>` : ""}
               </div>
+              <button type="button" class="inout-del-btn" data-delete-med-event="${esc(ev.id)}" title="Xóa bản ghi thuốc này" aria-label="Xóa bản ghi thuốc">×</button>
             </div>
           `;
         })
@@ -727,6 +842,10 @@
       tabOut.textContent = `Ra (${totalOut})`;
       tabOut.classList.toggle("active", activeTab === "out");
     }
+    const clearBtn = $("btnDashClearInOutHistory");
+    if (clearBtn) {
+      clearBtn.classList.toggle("hidden", dischargedLogs.length === 0);
+    }
 
     $("dashAdmittedTitle").textContent = `Bệnh nhân vào (${admitted.length})`;
     $("dashDischargedTitle").textContent = `Bệnh nhân ra (${totalOut})`;
@@ -746,7 +865,10 @@
             <div class="inout-card inout-in" style="cursor:pointer;" data-open-patient="${esc(p.id)}">
               <div class="inout-card-top">
                 <div class="inout-card-name">${patientPrefixBadgesHtml(p)}${esc(p.name)} ${rb ? `<span class="bed-pill bed-pill-inline">${esc(rb)}</span>` : ""}</div>
-                <span class="badge badge-normal">Mới vào</span>
+                <div class="inout-card-right">
+                  <span class="badge badge-normal">Mới vào</span>
+                  <button type="button" class="inout-del-btn" data-clear-admitted-date="${esc(p.id)}" title="Xóa khỏi danh sách vào ngày này (giữ nguyên bệnh nhân trong buồng)" aria-label="Xóa khỏi danh sách vào">×</button>
+                </div>
               </div>
               <div class="inout-card-meta">${esc(p.diagnosis || "Chưa ghi CĐ")}${esc(transferNote)}</div>
             </div>
@@ -766,7 +888,10 @@
             <div class="inout-card inout-planned" style="cursor:pointer;" data-open-patient="${esc(p.id)}">
               <div class="inout-card-top">
                 <div class="inout-card-name">${patientPrefixBadgesHtml(p)}${esc(p.name)} ${rb ? `<span class="bed-pill bed-pill-inline">${esc(rb)}</span>` : ""}</div>
-                <span class="badge badge-warning">Dự kiến ra</span>
+                <div class="inout-card-right">
+                  <span class="badge badge-warning">Dự kiến ra</span>
+                  <button type="button" class="inout-del-btn" data-clear-planned-discharge="${esc(p.id)}" title="Xóa kế hoạch ra viện ngày này" aria-label="Xóa kế hoạch ra viện">×</button>
+                </div>
               </div>
               <div class="inout-card-meta">${esc(p.diagnosis || "—")}${p.dischargeNote ? ` · ${esc(p.dischargeNote)}` : ""}</div>
             </div>
@@ -781,7 +906,10 @@
             <div class="inout-card inout-done">
               <div class="inout-card-top">
                 <div class="inout-card-name">${esc(d.name)} ${rb ? `<span class="bed-pill bed-pill-inline">${esc(rb)}</span>` : ""}</div>
-                <span class="badge badge-normal">Đã ra viện</span>
+                <div class="inout-card-right">
+                  <span class="badge badge-normal">Đã ra viện</span>
+                  <button type="button" class="inout-del-btn" data-delete-discharged-log="${esc(d.id)}" title="Xóa lịch sử ra viện này" aria-label="Xóa lịch sử ra viện">×</button>
+                </div>
               </div>
               <div class="inout-card-meta">${esc(d.diagnosis || "Đã làm thủ tục ra viện")}${d.dischargedAt ? ` · ${S.formatTimeHM(new Date(d.dischargedAt))}` : ""}</div>
             </div>
@@ -865,14 +993,10 @@
       return a.key.localeCompare(b.key, "vi", { numeric: true, sensitivity: "base" });
     });
 
-    // Sort patients within each room by Bed naturally, then Name
+    // Sort patients within each room by Bed naturally (1 -> 1.1 -> 2), then Name
     for (const g of roomGroups) {
       g.patients.sort((a, b) => {
-        const ba = String(a.bed || "").trim();
-        const bb = String(b.bed || "").trim();
-        if (ba && !bb) return -1;
-        if (!ba && bb) return 1;
-        const bedCmp = ba.localeCompare(bb, "vi", { numeric: true, sensitivity: "base" });
+        const bedCmp = comparePatientBeds(a, b);
         if (bedCmp !== 0) return bedCmp;
         return a.name.localeCompare(b.name, "vi");
       });
@@ -891,10 +1015,12 @@
         `<span class="room-filter-label">Chọn nhanh phòng:</span>` +
         `<button class="pill ${state.selectedRoom === "all" ? "active" : ""}" data-room-filter="all">Tất cả (${filteredList.length})</button>` +
         roomGroups
-          .map(
-            (g) =>
-              `<button class="pill ${state.selectedRoom === g.key ? "active" : ""}" data-room-filter="${esc(g.key)}">${esc(g.label)} (${g.patients.length})</button>`
-          )
+          .map((g) => {
+            const cfg = getRoomConfig(g.rawValue || g.key);
+            const tierPillCls = cfg ? ` pill-tier-${cfg.tier}` : "";
+            const tierSuffix = cfg && cfg.tier !== "standard" ? ` · ${cfg.tierLabel}` : "";
+            return `<button class="pill${tierPillCls} ${state.selectedRoom === g.key ? "active" : ""}" data-room-filter="${esc(g.key)}">${esc(g.label)}${esc(tierSuffix)} (${g.patients.length})</button>`;
+          })
           .join("");
     } else {
       roomBar.classList.add("hidden");
@@ -924,7 +1050,8 @@
             const evalGl = latestGl ? S.evaluateGlucose(latestGl.value, latestGl.unit) : null;
             const nutStatus = S.getPatientNutritionStatus(state.db.nutritionLogs, p.id, today);
             const meds = S.computePatientMedications(state.db.medEvents, p.id);
-            const bedTxt = formatBedNumber(p.bed) || "—";
+            const bedTxt = getPatientEffectiveBed(p) || "—";
+            const isSharedBed = bedTxt.includes(".");
             const extVitals = latest ? formatVitalsExtraInline(latest) : "";
             const rowSev =
               (evalRes && evalRes.severity === "danger") || (evalGl && evalGl.severity === "danger")
@@ -955,7 +1082,7 @@
 
             return `
               <tr class="${rowClasses}">
-                <td style="width:46px;"><span class="bed-pill">${esc(bedTxt)}</span></td>
+                <td style="width:46px;"><span class="bed-pill${isSharedBed ? " bed-shared" : ""}"${isSharedBed ? ` title="Nằm ghép giường ${esc(bedTxt.split(".")[0])}"` : ""}>${esc(bedTxt)}</span></td>
                 <td style="min-width:142px;">
                   <div class="ward-patient-name" data-open-patient="${esc(p.id)}">${patientPrefixBadgesHtml(p)}${esc(p.name)}</div>
                   <div class="ward-sub">${esc(p.gender || "")}${p.birthYear ? " · " + esc(getAgeDisplay(p.birthYear)) : ""}</div>
@@ -994,19 +1121,27 @@
           })
           .join("");
 
+        const roomCfg = getRoomConfig(group.rawValue || group.key);
+        const tierCls = group.isUnassigned ? "room-tier-unassigned" : roomCfg ? `room-tier-${roomCfg.tier}` : "room-tier-standard";
+        const tierBadgeHtml = roomCfg
+          ? `<span class="room-tier-badge tier-${roomCfg.tier}">${esc(roomCfg.tierLabel)} · T${roomCfg.floor}</span>`
+          : "";
+        const capText = roomCfg ? `${group.patients.length}/${roomCfg.beds.length} BN` : `${group.patients.length} BN`;
+
         return `
-          <div class="room-section">
+          <div class="room-section ${tierCls}">
             <div class="room-header ${group.isUnassigned ? "room-unassigned" : ""}">
               <div class="room-header-left">
                 <span class="room-title">${esc(group.label)}</span>
-                <span class="pill-count">${group.patients.length} BN</span>
+                ${tierBadgeHtml}
+                <span class="pill-count">${capText}</span>
                 ${abnormalInRoom > 0 ? `<span class="badge badge-danger">${abnormalInRoom} bất thường</span>` : ""}
                 ${nutDueInRoom > 0 ? `<span class="badge badge-warning">${nutDueInRoom} đến hạn DD</span>` : ""}
               </div>
               ${
                 group.isUnassigned
                   ? ""
-                  : `<button class="btn btn-xs btn-outline" data-add-patient-room="${esc(group.rawValue || group.label)}">+ Thêm BN</button>`
+                  : `<button class="btn btn-xs btn-outline" data-add-patient-room="${esc(roomCfg ? roomCfg.room : group.rawValue || group.label)}">+ Thêm BN</button>`
               }
             </div>
             <div class="room-body">
@@ -1064,7 +1199,7 @@
         <div class="hero-title">${patientPrefixBadgesHtml(pt)}${esc(pt.name)} ${severityBadgeHtml(latestEval)}</div>
         <div class="hero-meta-row">
           <span><strong>Phòng:</strong> ${esc(pt.room || "—")}</span>
-          <span><strong>Giường:</strong> ${esc(pt.bed || "—")}</span>
+          <span><strong>Giường:</strong> ${esc(getPatientEffectiveBed(pt) || "—")}</span>
           <span><strong>Giới:</strong> ${esc(pt.gender || "—")}</span>
           <span><strong>Năm sinh:</strong> ${esc(getAgeDisplay(pt.birthYear) || "—")}</span>
           ${pt.admissionDate ? `<span><strong>Vào viện:</strong> ${S.formatDateVN(pt.admissionDate)} (${esc(formatStayDuration(pt.admissionDate, today))})</span>` : ""}
@@ -1297,7 +1432,7 @@
       if (ra.key !== "__unassigned__" && rb.key === "__unassigned__") return -1;
       const rCmp = ra.key.localeCompare(rb.key, "vi", { numeric: true, sensitivity: "base" });
       if (rCmp !== 0) return rCmp;
-      const bCmp = String(a.bed || "").localeCompare(String(b.bed || ""), "vi", { numeric: true, sensitivity: "base" });
+      const bCmp = comparePatientBeds(a, b);
       if (bCmp !== 0) return bCmp;
       return a.name.localeCompare(b.name, "vi");
     });
@@ -2252,11 +2387,12 @@
               const pt = getPatientById(e.patientId);
               return `
                 <div class="timeline-item type-ADD">
-                  <div>
+                  <div style="flex:1;min-width:0;">
                     <div><strong>${esc(pt ? pt.name : "—")}</strong> — <span style="color:var(--success);font-weight:700;">${esc(e.medName)}</span> ${e.dosage ? `(${esc(e.dosage)})` : ""} ${e.source ? `<span class="badge badge-info">${esc(e.source)}</span>` : ""}</div>
                     <div class="med-meta">${esc(e.time || "--:--")}${e.reason ? ` · <strong>Lý do:</strong> ${esc(e.reason)}` : ""}</div>
                     ${e.note ? `<div class="med-meta">Ghi chú: ${esc(e.note)}</div>` : ""}
                   </div>
+                  <button type="button" class="inout-del-btn" data-delete-med-event="${esc(e.id)}" title="Xóa bản ghi thuốc này" aria-label="Xóa bản ghi thuốc">×</button>
                 </div>
               `;
             })
@@ -2270,11 +2406,12 @@
               const pt = getPatientById(e.patientId);
               return `
                 <div class="timeline-item type-WITHDRAW">
-                  <div>
+                  <div style="flex:1;min-width:0;">
                     <div><strong>${esc(pt ? pt.name : "—")}</strong> — <span style="color:var(--danger);font-weight:700;">${esc(e.medName)}</span></div>
                     <div class="med-meta">${esc(e.time || "--:--")}${e.reason ? ` · <strong>Lý do thu hồi:</strong> ${esc(e.reason)}` : ""}</div>
                     ${e.note ? `<div class="med-meta">Ghi chú: ${esc(e.note)}</div>` : ""}
                   </div>
+                  <button type="button" class="inout-del-btn" data-delete-med-event="${esc(e.id)}" title="Xóa bản ghi thuốc này" aria-label="Xóa bản ghi thuốc">×</button>
                 </div>
               `;
             })
@@ -2676,13 +2813,119 @@
     selectEl.innerHTML = opts.join("");
   }
 
+  function populatePatientRoomSelect(selectedRoomRaw) {
+    const sel = $("patientRoomInput");
+    if (!sel) return "";
+    const normalized = normalizeRoomCode(selectedRoomRaw);
+    const floors = [2, 3];
+    let html = `<option value="">-- Chọn phòng --</option>`;
+
+    for (const fl of floors) {
+      const roomsOnFloor = WARD_ROOMS_CONFIG.filter((r) => r.floor === fl);
+      html += `<optgroup label="Tầng ${fl}">`;
+      for (const r of roomsOnFloor) {
+        const firstBed = formatBedDisplayCode(r.beds[0]);
+        const lastBed = formatBedDisplayCode(r.beds[r.beds.length - 1]);
+        const tierSuffix = r.tier === "standard" ? "" : ` — ${r.tierLabel}`;
+        const label = `Phòng ${r.room}${tierSuffix} (G${firstBed}–G${lastBed})`;
+        html += `<option value="${esc(r.room)}">${esc(label)}</option>`;
+      }
+      html += `</optgroup>`;
+    }
+
+    // Preserve legacy/custom room value if editing an old patient not in standard map
+    if (normalized && !getRoomConfig(normalized)) {
+      html += `<optgroup label="Phòng khác"><option value="${esc(normalized)}">${esc(normalized)}</option></optgroup>`;
+    }
+
+    sel.innerHTML = html;
+    sel.value = normalized || "";
+    updatePatientRoomTierHint(sel.value);
+    return sel.value;
+  }
+
+  function updatePatientRoomTierHint(roomVal) {
+    const hint = $("patientRoomTierHint");
+    if (!hint) return;
+    const cfg = getRoomConfig(roomVal);
+    if (!cfg) {
+      hint.textContent = "";
+      hint.className = "room-tier-hint";
+      return;
+    }
+    hint.textContent = `${cfg.tierLabel} · Tầng ${cfg.floor}`;
+    hint.className = `room-tier-hint tier-${cfg.tier}`;
+  }
+
+  function populatePatientBedSelect(roomVal, selectedBedRaw, editingPatientId) {
+    const bedSel = $("patientBedInput");
+    if (!bedSel) return;
+    const cfg = getRoomConfig(roomVal);
+    const cleanedSelected = formatBedNumber(selectedBedRaw);
+    const selectedNum = getBaseBedNumber(selectedBedRaw);
+
+    if (!roomVal) {
+      bedSel.innerHTML = `<option value="">-- Chọn phòng trước --</option>`;
+      bedSel.disabled = true;
+      bedSel.value = "";
+      return;
+    }
+
+    bedSel.disabled = false;
+
+    if (!cfg) {
+      let html = `<option value="">-- Chọn giường --</option>`;
+      for (let i = 1; i <= 66; i++) {
+        const code = formatBedDisplayCode(i);
+        html += `<option value="${code}">${code}</option>`;
+      }
+      if (cleanedSelected && selectedNum == null) {
+        html += `<option value="${esc(cleanedSelected)}">${esc(cleanedSelected)}</option>`;
+      }
+      bedSel.innerHTML = html;
+      bedSel.value = selectedNum != null ? formatBedDisplayCode(selectedNum) : cleanedSelected || "";
+      return;
+    }
+
+    // Map occupied beds in this room (excluding the patient currently being edited)
+    const occupiedMap = new Map();
+    for (const pt of state.db.patients) {
+      if (editingPatientId && pt.id === editingPatientId) continue;
+      if (normalizeRoomCode(pt.room) !== cfg.room) continue;
+      const bNum = getBaseBedNumber(pt.bed);
+      if (bNum != null) {
+        if (!occupiedMap.has(bNum)) occupiedMap.set(bNum, []);
+        occupiedMap.get(bNum).push(pt.name);
+      }
+    }
+
+    let html = `<option value="">-- Chọn giường --</option>`;
+    let matchedVal = "";
+    for (const b of cfg.beds) {
+      const code = formatBedDisplayCode(b);
+      const occupants = occupiedMap.get(b);
+      const label = occupants && occupants.length ? `${code} (ghép: ${occupants.join(", ")})` : code;
+      html += `<option value="${code}">${esc(label)}</option>`;
+      if (selectedNum === b) matchedVal = code;
+    }
+
+    if (cleanedSelected && !matchedVal) {
+      const fallbackVal = selectedNum != null ? formatBedDisplayCode(selectedNum) : cleanedSelected;
+      html += `<option value="${esc(fallbackVal)}">${esc(fallbackVal)}</option>`;
+      matchedVal = fallbackVal;
+    }
+
+    bedSel.innerHTML = html;
+    bedSel.value = matchedVal;
+  }
+
   function openPatientModal(patientObj, prefillRoom) {
     const isEdit = Boolean(patientObj);
     $("patientModalTitle").textContent = isEdit ? "Cập nhật thông tin bệnh nhân" : "Thêm bệnh nhân mới";
     $("patientIdInput").value = isEdit ? patientObj.id : "";
     $("patientNameInput").value = isEdit ? patientObj.name : "";
-    $("patientBedInput").value = isEdit ? patientObj.bed || "" : "";
-    $("patientRoomInput").value = isEdit ? patientObj.room || "" : prefillRoom || "";
+    const chosenRoom = populatePatientRoomSelect(isEdit ? patientObj.room || "" : prefillRoom || "");
+    populatePatientBedSelect(chosenRoom, isEdit ? patientObj.bed || "" : "", isEdit ? patientObj.id : null);
     $("patientYearInput").value = isEdit ? patientObj.birthYear || "" : "";
     $("patientGenderInput").value = isEdit ? patientObj.gender || "Nam" : "Nam";
     $("patientAdmissionDateInput").value = isEdit ? patientObj.admissionDate || "" : "";
@@ -2970,7 +3213,7 @@
       date: S.formatDateISO(new Date()),
       name: pt.name,
       room: pt.room || "",
-      bed: pt.bed || "",
+      bed: getPatientEffectiveBed(pt) || pt.bed || "",
       diagnosis: pt.diagnosis || "",
       dischargedAt: new Date().toISOString(),
     });
@@ -3249,7 +3492,7 @@
         lines.push("");
         lines.push(`[${item.roomGroup.label}]`);
       }
-      const bedStr = formatBedLabel(item.patient.bed);
+      const bedStr = formatBedLabel(getPatientEffectiveBed(item.patient));
       const prefix = bedStr ? `${bedStr} - ${item.patient.name}` : item.patient.name;
       if (item.readings.length === 0) {
         lines.push(`• ${prefix}: Chưa đo`);
@@ -3696,7 +3939,7 @@
         <div class="print-header">
           <div>
             <div class="print-title">Phiếu Theo Dõi Điều Trị Bệnh Nhân</div>
-            <div class="print-meta">Họ tên: <strong>${esc(pt.name)}</strong> · Phòng: <strong>${esc(pt.room || "—")}</strong> · Giường: <strong>${esc(pt.bed || "—")}</strong> · Giới: ${esc(pt.gender || "—")} · Năm sinh: ${esc(getAgeDisplay(pt.birthYear) || "—")}${pt.admissionDate ? ` · Vào viện: <strong>${S.formatDateVN(pt.admissionDate)}</strong>` : ""}${pt.deptAdmissionDate ? ` · Vào khoa: <strong>${S.formatDateVN(pt.deptAdmissionDate)}</strong>` : ""}</div>
+            <div class="print-meta">Họ tên: <strong>${esc(pt.name)}</strong> · Phòng: <strong>${esc(pt.room || "—")}</strong> · Giường: <strong>${esc(getPatientEffectiveBed(pt) || "—")}</strong> · Giới: ${esc(pt.gender || "—")} · Năm sinh: ${esc(getAgeDisplay(pt.birthYear) || "—")}${pt.admissionDate ? ` · Vào viện: <strong>${S.formatDateVN(pt.admissionDate)}</strong>` : ""}${pt.deptAdmissionDate ? ` · Vào khoa: <strong>${S.formatDateVN(pt.deptAdmissionDate)}</strong>` : ""}</div>
             <div class="print-meta">Chẩn đoán chính: <strong>${esc(pt.diagnosis || "—")}</strong>${pt.secondaryDiagnosis ? ` · Chẩn đoán phụ: <strong>${esc(pt.secondaryDiagnosis)}</strong>` : ""} · Tiền sử dị ứng: ${esc(pt.allergy || "Không ghi nhận")}</div>
           </div>
           <div class="print-meta">Ngày in: ${S.formatDateVN(S.formatDateISO(new Date()))}</div>
@@ -3935,6 +4178,16 @@
     $("btnDashInOutToday").addEventListener("click", () => {
       state.dashInOutDate = S.formatDateISO(new Date());
       renderDashboardInOutLists();
+    });
+    $("btnDashClearInOutHistory").addEventListener("click", () => {
+      const dateStr = state.dashInOutDate || S.formatDateISO(new Date());
+      const count = (state.db.dischargedLogs || []).filter((d) => d.date === dateStr).length;
+      if (count === 0) return;
+      if (!confirm(`Xóa toàn bộ ${count} lịch sử bệnh nhân đã ra viện trong ngày ${S.formatDateVN(dateStr)}?`)) return;
+      state.db.dischargedLogs = (state.db.dischargedLogs || []).filter((d) => d.date !== dateStr);
+      saveDb();
+      renderAll();
+      showToast(`Đã xóa ${count} mục lịch sử ra viện ngày ${S.formatDateVN(dateStr)}.`);
     });
 
     // Quick record modal choices
@@ -4504,6 +4757,12 @@
       }
     });
 
+    $("patientRoomInput").addEventListener("change", (e) => {
+      const roomVal = e.target.value;
+      updatePatientRoomTierHint(roomVal);
+      populatePatientBedSelect(roomVal, "", $("patientIdInput").value || null);
+    });
+
     $("patientForm").addEventListener("submit", (e) => {
       e.preventDefault();
       const id = $("patientIdInput").value;
@@ -4765,6 +5024,80 @@
 
     // Delegated clicks inside mainContent
     $("mainContent").addEventListener("click", (e) => {
+      const dismissPriorityBtn = e.target.closest("[data-dismiss-priority]");
+      if (dismissPriorityBtn) {
+        e.stopPropagation();
+        const pid = dismissPriorityBtn.dataset.dismissPriority;
+        const pt = getPatientById(pid);
+        const today = S.formatDateISO(new Date());
+        if (!state.db.dismissedPriorityByDate || typeof state.db.dismissedPriorityByDate !== "object") {
+          state.db.dismissedPriorityByDate = {};
+        }
+        // Keep only recent 7 days to avoid bloating db
+        const list = Array.isArray(state.db.dismissedPriorityByDate[today]) ? state.db.dismissedPriorityByDate[today] : [];
+        if (!list.includes(pid)) list.push(pid);
+        state.db.dismissedPriorityByDate = { [today]: list };
+        saveDb();
+        renderDashboard();
+        showToast(`Đã bỏ ${pt ? pt.name : "bệnh nhân"} khỏi danh sách cần lưu ý hôm nay.`);
+        return;
+      }
+
+      if (e.target.closest("[data-restore-priority-today]")) {
+        e.stopPropagation();
+        const today = S.formatDateISO(new Date());
+        if (state.db.dismissedPriorityByDate) {
+          delete state.db.dismissedPriorityByDate[today];
+        }
+        saveDb();
+        renderDashboard();
+        showToast("Đã hiện lại danh sách bệnh nhân cần lưu ý hôm nay.");
+        return;
+      }
+
+      const delDischargedBtn = e.target.closest("[data-delete-discharged-log]");
+      if (delDischargedBtn) {
+        e.stopPropagation();
+        const logId = delDischargedBtn.dataset.deleteDischargedLog;
+        const targetLog = (state.db.dischargedLogs || []).find((d) => d.id === logId);
+        if (!targetLog) return;
+        if (!confirm(`Xóa lịch sử ra viện của "${targetLog.name}"?`)) return;
+        state.db.dischargedLogs = (state.db.dischargedLogs || []).filter((d) => d.id !== logId);
+        saveDb();
+        renderAll();
+        showToast(`Đã xóa lịch sử ra viện của ${targetLog.name}.`);
+        return;
+      }
+
+      const clearPlannedBtn = e.target.closest("[data-clear-planned-discharge]");
+      if (clearPlannedBtn) {
+        e.stopPropagation();
+        const pt = getPatientById(clearPlannedBtn.dataset.clearPlannedDischarge);
+        if (!pt) return;
+        if (!confirm(`Xóa kế hoạch ra viện của "${pt.name}" khỏi danh sách ra? (Hồ sơ bệnh nhân vẫn giữ nguyên)`)) return;
+        pt.plannedDischargeDate = "";
+        pt.dischargeNote = "";
+        saveDb();
+        renderAll();
+        showToast(`Đã xóa kế hoạch ra viện của ${pt.name}.`);
+        return;
+      }
+
+      const clearAdmittedBtn = e.target.closest("[data-clear-admitted-date]");
+      if (clearAdmittedBtn) {
+        e.stopPropagation();
+        const pt = getPatientById(clearAdmittedBtn.dataset.clearAdmittedDate);
+        if (!pt) return;
+        const dateStr = state.dashInOutDate || S.formatDateISO(new Date());
+        if (!confirm(`Xóa "${pt.name}" khỏi lịch sử bệnh nhân vào ngày ${S.formatDateVN(dateStr)}? (Hồ sơ bệnh nhân trong buồng vẫn giữ nguyên)`)) return;
+        if (pt.deptAdmissionDate === dateStr) pt.deptAdmissionDate = "";
+        if (pt.admissionDate === dateStr) pt.admissionDate = "";
+        saveDb();
+        renderAll();
+        showToast(`Đã xóa ${pt.name} khỏi danh sách vào ngày ${S.formatDateVN(dateStr)}.`);
+        return;
+      }
+
       const inOutTabBtn = e.target.closest("[data-inout-tab]");
       if (inOutTabBtn) {
         state.dashInOutTab = inOutTabBtn.dataset.inoutTab || "all";
@@ -4908,6 +5241,7 @@
 
       const delMed = e.target.closest("[data-delete-med-event]");
       if (delMed) {
+        e.stopPropagation();
         if (!confirm("Xóa sự kiện thuốc này? Đơn thuốc hiện tại sẽ tự động tính toán lại.")) return;
         state.db.medEvents = state.db.medEvents.filter((m) => m.id !== delMed.dataset.deleteMedEvent);
         saveDb();
