@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="styles.css?v=17" />
+  <link rel="stylesheet" href="styles.css?v=20" />
 </head>
 <body>
   <!-- AUTH LOGIN GATE (Shown automatically when Supabase Cloud is configured and user is not logged in) -->
@@ -525,9 +525,10 @@
           <div class="rounds-summary-bar card">
             <div id="roundsSummaryStats" class="rounds-stats-text"></div>
             <div class="filter-pills" id="roundsHisFilter">
-              <button class="pill active" data-his-filter="all">Tất cả</button>
+              <button class="pill active" data-his-filter="actionable">Có y lệnh / Diễn biến</button>
               <button class="pill" data-his-filter="pending">Chưa nhập HIS</button>
               <button class="pill" data-his-filter="entered">Đã nhập HIS</button>
+              <button class="pill" data-his-filter="all">Tất cả lượt khám</button>
             </div>
           </div>
 
@@ -1641,6 +1642,6 @@
   <script src="storage.js?v=14"></script>
   <script src="charts.js"></script>
   <script src="scores.js"></script>
-  <script src="app.js?v=17"></script>
+  <script src="app.js?v=20"></script>
 </body>
 </html>

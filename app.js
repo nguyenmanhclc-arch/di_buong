@@ -138,7 +138,7 @@
     dashInOutDate: S.formatDateISO(new Date()),
     dashInOutTab: "all",
     roundsDate: S.formatDateISO(new Date()),
-    roundsHisFilter: "all",
+    roundsHisFilter: "actionable",
     handoverDate: S.formatDateISO(new Date()),
     handoverCatFilter: "all",
     selectedTaskIds: new Set(),
@@ -402,6 +402,24 @@
     return `${allergyBadgeHtml(pt)}${dischargeCheckBadgeHtml(pt)}`;
   }
 
+  function isMedEventHisEntered(ev) {
+    if (!ev) return false;
+    if (typeof ev.hisEntered === "boolean") return ev.hisEntered;
+    if (ev.roundId && state.db && Array.isArray(state.db.roundLogs)) {
+      const rd = state.db.roundLogs.find((r) => r.id === ev.roundId);
+      if (rd && rd.hisEntered) return true;
+    }
+    return false;
+  }
+
+  function medHisCheckBadgeHtml(isDone, evId) {
+    const checkSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+    if (isDone) {
+      return `<button type="button" class="med-his-pill is-done" data-toggle-med-his="${esc(evId)}" title="Đã nhập lên HIS — bấm để bỏ đánh dấu"><span class="med-his-dot">${checkSvg}</span>Đã nhập HIS</button>`;
+    }
+    return `<button type="button" class="med-his-pill" data-toggle-med-his="${esc(evId)}" title="Đánh dấu thuốc này đã nhập lên HIS">Chưa nhập HIS</button>`;
+  }
+
   function dischargeCheckBadgeHtml(pt) {
     if (!pt || !pt.plannedDischargeDate) return "";
     const tip = `Có kế hoạch ra viện: ${S.formatDateVN(pt.plannedDischargeDate)}${pt.dischargeNote ? ` — ${pt.dischargeNote}` : ""}`;
@@ -572,7 +590,9 @@
       if (mbnTaskBadge) mbnTaskBadge.classList.add("hidden");
     }
 
-    const pendingRoundsToday = (state.db.roundLogs || []).filter((r) => r.date === today && !r.hisEntered).length;
+    const pendingRoundsToday = (state.db.roundLogs || []).filter(
+      (r) => r.date === today && !r.hisEntered && roundIsActionable(r)
+    ).length;
     const roundsBadge = $("navRoundsBadge");
     const mbnRoundsBadge = $("mbnRoundsBadge");
     if (pendingRoundsToday > 0) {
@@ -821,10 +841,12 @@
         .map((ev) => {
           const pt = getPatientById(ev.patientId);
           const isAdd = ev.action === "ADD";
+          const hisDone = isMedEventHisEntered(ev);
           return `
-            <div class="timeline-item type-${ev.action}" style="cursor:pointer;" data-open-patient="${esc(ev.patientId)}">
+            <div class="timeline-item type-${ev.action}${hisDone ? " med-his-done" : ""}" style="cursor:pointer;" data-open-patient="${esc(ev.patientId)}">
               <div style="flex:1;min-width:0;">
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  ${hisDone ? `<span class="rv-check-badge" title="Đã nhập lên HIS"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>` : ""}
                   <span class="badge ${isAdd ? "badge-normal" : "badge-danger"}">${isAdd ? "+ Thuốc thêm" : "− Thuốc thu hồi"}</span>
                   <strong>${esc(ev.medName)}</strong>
                   ${ev.dosage ? `<span class="muted">(${esc(ev.dosage)})</span>` : ""}
@@ -834,7 +856,10 @@
                 ${ev.reason ? `<div class="med-meta"><strong>Lý do:</strong> ${esc(ev.reason)}</div>` : ""}
                 ${ev.note ? `<div class="med-meta">Ghi chú: ${esc(ev.note)}</div>` : ""}
               </div>
-              <button type="button" class="inout-del-btn" data-delete-med-event="${esc(ev.id)}" title="Xóa bản ghi thuốc này" aria-label="Xóa bản ghi thuốc">×</button>
+              <div class="med-card-actions">
+                ${medHisCheckBadgeHtml(hisDone, ev.id)}
+                <button type="button" class="inout-del-btn" data-delete-med-event="${esc(ev.id)}" title="Xóa bản ghi thuốc này" aria-label="Xóa bản ghi thuốc">×</button>
+              </div>
             </div>
           `;
         })
@@ -1467,12 +1492,29 @@
     });
   }
 
+  function splitOrderTokens(str) {
+    return String(str || "")
+      .split(/[,;\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
   function renderRoundOrderCardHtml(r, showPatientHeader) {
     const pt = getPatientById(r.patientId);
     const rb = pt ? formatRoomBed(pt) : "";
     const blocks = [];
+    const headerTags = [];
 
-    if (r.vitals && (r.vitals.sys || r.vitals.dia || r.vitals.hr || r.vitals.rr || r.vitals.spo2 || r.vitals.temp || r.vitals.note)) {
+    const hasNote = roundHasClinicalNote(r);
+    const hasVitalsNums = Boolean(
+      r.vitals && (r.vitals.sys || r.vitals.dia || r.vitals.hr || r.vitals.rr || r.vitals.spo2 || r.vitals.temp)
+    );
+
+    if (hasNote) {
+      headerTags.push(`<span class="round-h-tag rtag-note">Diễn biến mới</span>`);
+    }
+
+    if (hasVitalsNums || hasNote) {
       const parts = [];
       if (r.vitals.sys && r.vitals.dia) parts.push(`HA ${r.vitals.sys}/${r.vitals.dia} mmHg`);
       if (r.vitals.hr) parts.push(`Mạch ${r.vitals.hr} l/p`);
@@ -1480,94 +1522,114 @@
       if (r.vitals.spo2) parts.push(`SpO2 ${r.vitals.spo2}%`);
       if (r.vitals.temp) parts.push(`t° ${r.vitals.temp}°C`);
       blocks.push(`
-        <div class="round-order-block">
-          <div class="round-order-block-title">1. Dấu hiệu sinh tồn</div>
-          <div><strong>${esc(parts.join(" · ") || "Ghi nhận diễn biến")}</strong></div>
-          ${r.vitals.note ? `<div class="muted" style="margin-top:2px;">${esc(r.vitals.note)}</div>` : ""}
+        <div class="round-order-block ${hasNote ? "block-note" : "block-vitals"}">
+          <div class="round-order-block-title">1. Dấu hiệu sinh tồn${hasNote ? " &amp; Diễn biến" : ""}</div>
+          ${parts.length ? `<div class="round-vitals-summary"><strong>${esc(parts.join(" · "))}</strong></div>` : ""}
+          ${
+            hasNote
+              ? `<div class="round-note-callout">
+                   <span class="round-note-label">Diễn biến / Triệu chứng / Ghi chú:</span>
+                   <div class="round-note-text">${esc(r.vitals.note.trim())}</div>
+                 </div>`
+              : ""
+          }
         </div>
       `);
     }
 
-    if (r.addedDiagnosis && r.addedDiagnosis.text) {
+    if (r.addedDiagnosis && String(r.addedDiagnosis.text || "").trim()) {
       const tgt = r.addedDiagnosis.target === "primary" ? "Cập nhật CĐ chính" : "Bổ sung CĐ phụ";
+      headerTags.push(`<span class="round-h-tag rtag-diag">Chẩn đoán</span>`);
       blocks.push(`
-        <div class="round-order-block">
+        <div class="round-order-block block-diag">
           <div class="round-order-block-title">2. Thêm chẩn đoán (${tgt})</div>
-          <div><strong>${esc(r.addedDiagnosis.text)}</strong></div>
+          <div class="round-order-strong">${esc(r.addedDiagnosis.text)}</div>
         </div>
       `);
     }
 
     if (Array.isArray(r.addedMeds) && r.addedMeds.length > 0) {
+      headerTags.push(`<span class="round-h-tag rtag-add">+ Thuốc (${r.addedMeds.length})</span>`);
       const lines = r.addedMeds
         .map((m) => {
           const dStr = formatShortDatesList(m.dates);
-          return `<div>• <strong>${esc(m.medName)}</strong>${m.dosage ? ` (${esc(m.dosage)})` : ""}${m.source ? ` <span class="badge badge-info">${esc(m.source)}</span>` : ""}${dStr ? ` <span class="badge badge-neutral">Ngày: ${esc(dStr)}</span>` : ""}${m.reason ? ` <span class="muted">— ${esc(m.reason)}</span>` : ""}</div>`;
+          return `<div class="round-med-line"><span class="round-bullet bullet-add">+</span> <strong class="round-med-name">${esc(m.medName)}</strong>${m.dosage ? ` <span class="round-qty-pill">${esc(m.dosage)}</span>` : ""}${m.source ? ` <span class="badge badge-info">${esc(m.source)}</span>` : ""}${dStr ? ` <span class="badge badge-neutral">Ngày: ${esc(dStr)}</span>` : ""}${m.reason ? ` <span class="round-reason">— ${esc(m.reason)}</span>` : ""}</div>`;
         })
         .join("");
       blocks.push(`
         <div class="round-order-block block-add">
           <div class="round-order-block-title">3. Thêm thuốc (${r.addedMeds.length})</div>
-          ${lines}
+          <div class="round-med-lines">${lines}</div>
         </div>
       `);
     }
 
     if (Array.isArray(r.removedMeds) && r.removedMeds.length > 0) {
+      headerTags.push(`<span class="round-h-tag rtag-remove">− Thu hồi (${r.removedMeds.length})</span>`);
       const lines = r.removedMeds
         .map((m) => {
           const dStr = formatShortDatesList(m.dates);
-          return `<div>• <strong>${esc(m.medName)}</strong>${m.quantity ? ` (${esc(m.quantity)})` : ""}${dStr ? ` <span class="badge badge-neutral">Ngày: ${esc(dStr)}</span>` : ""}${m.reason ? ` <span class="muted">— Lý do: ${esc(m.reason)}</span>` : ""}</div>`;
+          return `<div class="round-med-line"><span class="round-bullet bullet-rem">−</span> <strong class="round-med-name">${esc(m.medName)}</strong>${m.quantity ? ` <span class="round-qty-pill qty-rem">${esc(m.quantity)}</span>` : ""}${dStr ? ` <span class="badge badge-neutral">Ngày: ${esc(dStr)}</span>` : ""}${m.reason ? ` <span class="round-reason">— Lý do: ${esc(m.reason)}</span>` : ""}</div>`;
         })
         .join("");
       blocks.push(`
         <div class="round-order-block block-remove">
-          <div class="round-order-block-title">4. Thu hồi (${r.removedMeds.length})</div>
-          ${lines}
+          <div class="round-order-block-title">4. Thu hồi thuốc (${r.removedMeds.length})</div>
+          <div class="round-med-lines">${lines}</div>
         </div>
       `);
     }
 
-    if (r.labs && r.labs.trim()) {
+    const labTokens = Array.isArray(r.labs) ? r.labs : splitOrderTokens(r.labs);
+    if (labTokens.length > 0) {
+      headerTags.push(`<span class="round-h-tag rtag-lab">XN - CLS (${labTokens.length})</span>`);
+      const chipsHtml = labTokens.map((t) => `<span class="round-order-chip chip-lab">${esc(t)}</span>`).join("");
       blocks.push(`
-        <div class="round-order-block">
-          <div class="round-order-block-title">5. Thêm Xét nghiệm - CLS${r.labsDate ? ` (Ngày ${S.formatDateVN(r.labsDate)})` : ""}</div>
-          <div>${esc(r.labs)}</div>
+        <div class="round-order-block block-labs">
+          <div class="round-order-block-title">5. Xét nghiệm - CLS${r.labsDate ? ` · <span class="round-date-highlight">Ngày ${S.formatDateVN(r.labsDate)}</span>` : ""}</div>
+          <div class="round-order-chips">${chipsHtml}</div>
         </div>
       `);
     }
 
-    if (r.consult && r.consult.trim()) {
+    const consultTokens = splitOrderTokens(r.consult);
+    if (consultTokens.length > 0) {
+      headerTags.push(`<span class="round-h-tag rtag-consult">Hội chẩn</span>`);
+      const chipsHtml = consultTokens.map((t) => `<span class="round-order-chip chip-consult">${esc(t)}</span>`).join("");
       blocks.push(`
-        <div class="round-order-block">
-          <div class="round-order-block-title">6. Hội chẩn</div>
-          <div>${esc(r.consult)}</div>
+        <div class="round-order-block block-consult">
+          <div class="round-order-block-title">6. Hội chẩn (HC)</div>
+          <div class="round-order-chips">${chipsHtml}</div>
         </div>
       `);
     }
 
     if (r.dischargePlan && r.dischargePlan.planned) {
+      headerTags.push(`<span class="round-h-tag rtag-discharge">Kế hoạch RV</span>`);
       blocks.push(`
         <div class="round-order-block block-discharge">
           <div class="round-order-block-title">7. Kế hoạch ra viện</div>
-          <div><strong>Ngày dự kiến ra viện: ${r.dischargePlan.date ? S.formatDateVN(r.dischargePlan.date) : "Chưa chọn ngày"}</strong></div>
-          ${r.dischargePlan.note ? `<div class="muted" style="margin-top:2px;">${esc(r.dischargePlan.note)}</div>` : ""}
+          <div class="round-order-strong">Ngày dự kiến ra viện: ${r.dischargePlan.date ? S.formatDateVN(r.dischargePlan.date) : "Chưa chọn ngày"}</div>
+          ${r.dischargePlan.note ? `<div class="round-reason" style="margin-top:3px;">${esc(r.dischargePlan.note)}</div>` : ""}
         </div>
       `);
     }
 
+    const tagsStrip = headerTags.length ? `<div class="round-summary-tags">${headerTags.join("")}</div>` : "";
     const headerLeft = showPatientHeader
       ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
            ${rb ? `<span class="bed-pill">${esc(rb)}</span>` : ""}
            <strong style="font-size:15px;cursor:pointer;" data-open-patient="${esc(r.patientId)}">${patientPrefixBadgesHtml(pt)}${esc(pt ? pt.name : "Bệnh nhân đã xóa")}</strong>
            <span class="muted">${S.formatDateVN(r.date)} ${esc(r.time || "")}</span>
+           ${tagsStrip}
          </div>`
       : `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
            <strong>Ngày ${S.formatDateVN(r.date)} ${esc(r.time || "")}</strong>
+           ${tagsStrip}
          </div>`;
 
     return `
-      <div class="round-order-card ${r.hisEntered ? "his-entered" : ""}">
+      <div class="round-order-card${r.hisEntered ? " his-entered" : ""}${hasNote && !r.hisEntered ? " has-clinical-note" : ""}">
         <div class="round-order-head">
           ${headerLeft}
           <div class="btn-group">
@@ -1585,26 +1647,62 @@
     `;
   }
 
+  function roundHasClinicalNote(r) {
+    return Boolean(r && r.vitals && String(r.vitals.note || "").trim());
+  }
+
+  function roundHasAdditionalOrders(r) {
+    if (!r) return false;
+    const hasDiag = Boolean(r.addedDiagnosis && String(r.addedDiagnosis.text || "").trim());
+    const hasAddMeds = Array.isArray(r.addedMeds) && r.addedMeds.length > 0;
+    const hasRemMeds = Array.isArray(r.removedMeds) && r.removedMeds.length > 0;
+    const hasLabs = Array.isArray(r.labs)
+      ? r.labs.length > 0
+      : Boolean(r.labs && String(r.labs).trim());
+    const hasConsult = Boolean(r.consult && String(r.consult).trim());
+    const hasDischarge = Boolean(r.dischargePlan && r.dischargePlan.planned);
+    return hasDiag || hasAddMeds || hasRemMeds || hasLabs || hasConsult || hasDischarge;
+  }
+
+  function roundIsActionable(r) {
+    return roundHasAdditionalOrders(r) || roundHasClinicalNote(r);
+  }
+
+  function getRoundSortTier(r) {
+    if (r.hisEntered) {
+      if (roundHasAdditionalOrders(r)) return 3;
+      if (roundHasClinicalNote(r)) return 4;
+      return 5;
+    }
+    if (roundHasAdditionalOrders(r)) return 0;
+    if (roundHasClinicalNote(r)) return 1;
+    return 2;
+  }
+
   function getRoundsForDate(dateStr, hisFilter) {
     const list = (state.db.roundLogs || []).filter((r) => r.date === dateStr);
     const filtered =
-      hisFilter === "pending"
-        ? list.filter((r) => !r.hisEntered)
+      hisFilter === "actionable"
+        ? list.filter((r) => roundIsActionable(r))
+        : hisFilter === "pending"
+        ? list.filter((r) => !r.hisEntered && roundIsActionable(r))
         : hisFilter === "entered"
-        ? list.filter((r) => r.hisEntered)
+        ? list.filter((r) => r.hisEntered && roundIsActionable(r))
         : list;
 
     return filtered.slice().sort((a, b) => {
+      const tierCmp = getRoundSortTier(a) - getRoundSortTier(b);
+      if (tierCmp !== 0) return tierCmp;
       const pa = getPatientById(a.patientId);
       const pb = getPatientById(b.patientId);
       const ra = pa ? normalizeRoomGroup(pa.room).key : "zzzz";
       const rb = pb ? normalizeRoomGroup(pb.room).key : "zzzz";
       const rCmp = ra.localeCompare(rb, "vi", { numeric: true, sensitivity: "base" });
       if (rCmp !== 0) return rCmp;
-      const ba = pa ? String(pa.bed || "") : "";
-      const bb = pb ? String(pb.bed || "") : "";
-      const bCmp = ba.localeCompare(bb, "vi", { numeric: true, sensitivity: "base" });
-      if (bCmp !== 0) return bCmp;
+      if (pa && pb) {
+        const bCmp = comparePatientBeds(pa, pb);
+        if (bCmp !== 0) return bCmp;
+      }
       return (b.time || "").localeCompare(a.time || "");
     });
   }
@@ -1615,9 +1713,12 @@
 
     const allDay = getRoundsForDate(dateStr, "all");
     const uniquePts = new Set(allDay.map((r) => r.patientId)).size;
-    const pendingHis = allDay.filter((r) => !r.hisEntered).length;
+    const actionableAll = allDay.filter((r) => roundIsActionable(r));
+    const pendingActionable = actionableAll.filter((r) => !r.hisEntered).length;
+    const enteredActionable = actionableAll.filter((r) => r.hisEntered).length;
+    const vitalsOnlyCount = allDay.length - actionableAll.length;
 
-    $("roundsSummaryStats").innerHTML = `Ngày <strong>${S.formatDateVN(dateStr)}</strong>: Đã đi buồng <strong>${uniquePts}/${state.db.patients.length}</strong> bệnh nhân (${allDay.length} lượt) · Chưa nhập HIS: <strong style="color:${pendingHis > 0 ? "var(--danger)" : "var(--success)"};">${pendingHis}</strong>`;
+    $("roundsSummaryStats").innerHTML = `Ngày <strong>${S.formatDateVN(dateStr)}</strong>: Đã đi buồng <strong>${uniquePts}/${state.db.patients.length}</strong> BN · Có y lệnh / diễn biến: <strong style="color:var(--primary);">${actionableAll.length}</strong> (Chưa nhập HIS: <strong style="color:${pendingActionable > 0 ? "var(--danger)" : "var(--success)"};">${pendingActionable}</strong> · Đã nhập: <strong style="color:var(--success);">${enteredActionable}</strong>)${vitalsOnlyCount > 0 ? ` · <span class="muted">Đã ẩn ${vitalsOnlyCount} ca chỉ ghi DHST</span>` : ""}`;
 
     $("roundsHisFilter").querySelectorAll(".pill").forEach((p) => {
       p.classList.toggle("active", p.dataset.hisFilter === state.roundsHisFilter);
@@ -1626,9 +1727,55 @@
     const visible = getRoundsForDate(dateStr, state.roundsHisFilter);
     const listEl = $("roundsOrdersList");
     if (visible.length === 0) {
-      listEl.innerHTML = `<div class="empty-state">Chưa có y lệnh đi buồng nào phù hợp cho ngày ${S.formatDateVN(dateStr)}. Bấm <strong>“+ Đi buồng bệnh nhân”</strong> để bắt đầu ghi nhận.</div>`;
-    } else {
+      const emptyMsg =
+        state.roundsHisFilter === "actionable" && vitalsOnlyCount > 0
+          ? `Ngày ${S.formatDateVN(dateStr)} chưa có bệnh nhân nào phát sinh y lệnh thêm hoặc diễn biến mới (đã ẩn ${vitalsOnlyCount} ca chỉ ghi DHST — chọn <strong>“Tất cả lượt khám”</strong> nếu muốn xem).`
+          : `Chưa có y lệnh đi buồng nào phù hợp cho ngày ${S.formatDateVN(dateStr)}. Bấm <strong>“+ Đi buồng bệnh nhân”</strong> để bắt đầu ghi nhận.`;
+      listEl.innerHTML = `<div class="empty-state">${emptyMsg}</div>`;
+      return;
+    }
+
+    const groups = [
+      {
+        key: "pending_orders",
+        title: "Có y lệnh phát sinh — Chưa nhập HIS",
+        cls: "group-orders",
+        items: visible.filter((r) => !r.hisEntered && roundHasAdditionalOrders(r)),
+      },
+      {
+        key: "pending_notes",
+        title: "Có diễn biến / triệu chứng / ghi chú mới",
+        cls: "group-notes",
+        items: visible.filter((r) => !r.hisEntered && !roundHasAdditionalOrders(r) && roundHasClinicalNote(r)),
+      },
+      {
+        key: "pending_vitals",
+        title: "Chỉ ghi DHST — Không có y lệnh phát sinh",
+        cls: "group-vitals",
+        items: visible.filter((r) => !r.hisEntered && !roundIsActionable(r)),
+      },
+      {
+        key: "entered_his",
+        title: "Đã nhập HIS",
+        cls: "group-entered",
+        items: visible.filter((r) => r.hisEntered),
+      },
+    ].filter((g) => g.items.length > 0);
+
+    if (groups.length <= 1) {
       listEl.innerHTML = visible.map((r) => renderRoundOrderCardHtml(r, true)).join("");
+    } else {
+      listEl.innerHTML = groups
+        .map(
+          (g) => `
+            <div class="rounds-group-divider ${g.cls}">
+              <span>${g.title}</span>
+              <span class="rounds-group-count">${g.items.length}</span>
+            </div>
+            ${g.items.map((r) => renderRoundOrderCardHtml(r, true)).join("")}
+          `
+        )
+        .join("");
     }
   }
 
@@ -2414,14 +2561,21 @@
         : added
             .map((e) => {
               const pt = getPatientById(e.patientId);
+              const hisDone = isMedEventHisEntered(e);
               return `
-                <div class="timeline-item type-ADD">
+                <div class="timeline-item type-ADD${hisDone ? " med-his-done" : ""}">
                   <div style="flex:1;min-width:0;">
-                    <div><strong>${esc(pt ? pt.name : "—")}</strong> — <span style="color:var(--success);font-weight:700;">${esc(e.medName)}</span> ${e.dosage ? `(${esc(e.dosage)})` : ""} ${e.source ? `<span class="badge badge-info">${esc(e.source)}</span>` : ""}</div>
+                    <div class="handover-med-title-row">
+                      ${hisDone ? `<span class="rv-check-badge" title="Đã nhập lên HIS"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>` : ""}
+                      <strong>${esc(pt ? pt.name : "—")}</strong> — <span style="color:var(--success);font-weight:700;">${esc(e.medName)}</span> ${e.dosage ? `(${esc(e.dosage)})` : ""} ${e.source ? `<span class="badge badge-info">${esc(e.source)}</span>` : ""}
+                    </div>
                     <div class="med-meta">${esc(e.time || "--:--")}${e.reason ? ` · <strong>Lý do:</strong> ${esc(e.reason)}` : ""}</div>
                     ${e.note ? `<div class="med-meta">Ghi chú: ${esc(e.note)}</div>` : ""}
                   </div>
-                  <button type="button" class="inout-del-btn" data-delete-med-event="${esc(e.id)}" title="Xóa bản ghi thuốc này" aria-label="Xóa bản ghi thuốc">×</button>
+                  <div class="med-card-actions">
+                    ${medHisCheckBadgeHtml(hisDone, e.id)}
+                    <button type="button" class="inout-del-btn" data-delete-med-event="${esc(e.id)}" title="Xóa bản ghi thuốc này" aria-label="Xóa bản ghi thuốc">×</button>
+                  </div>
                 </div>
               `;
             })
@@ -2433,14 +2587,21 @@
         : withdrawn
             .map((e) => {
               const pt = getPatientById(e.patientId);
+              const hisDone = isMedEventHisEntered(e);
               return `
-                <div class="timeline-item type-WITHDRAW">
+                <div class="timeline-item type-WITHDRAW${hisDone ? " med-his-done" : ""}">
                   <div style="flex:1;min-width:0;">
-                    <div><strong>${esc(pt ? pt.name : "—")}</strong> — <span style="color:var(--danger);font-weight:700;">${esc(e.medName)}</span></div>
+                    <div class="handover-med-title-row">
+                      ${hisDone ? `<span class="rv-check-badge" title="Đã nhập lên HIS"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>` : ""}
+                      <strong>${esc(pt ? pt.name : "—")}</strong> — <span style="color:var(--danger);font-weight:700;">${esc(e.medName)}</span>${e.dosage ? ` (${esc(e.dosage)})` : ""}
+                    </div>
                     <div class="med-meta">${esc(e.time || "--:--")}${e.reason ? ` · <strong>Lý do thu hồi:</strong> ${esc(e.reason)}` : ""}</div>
                     ${e.note ? `<div class="med-meta">Ghi chú: ${esc(e.note)}</div>` : ""}
                   </div>
-                  <button type="button" class="inout-del-btn" data-delete-med-event="${esc(e.id)}" title="Xóa bản ghi thuốc này" aria-label="Xóa bản ghi thuốc">×</button>
+                  <div class="med-card-actions">
+                    ${medHisCheckBadgeHtml(hisDone, e.id)}
+                    <button type="button" class="inout-del-btn" data-delete-med-event="${esc(e.id)}" title="Xóa bản ghi thuốc này" aria-label="Xóa bản ghi thuốc">×</button>
+                  </div>
                 </div>
               `;
             })
@@ -5162,9 +5323,25 @@
 
       const toggleHisBtn = e.target.closest("[data-toggle-round-his]");
       if (toggleHisBtn) {
+        e.stopPropagation();
         const rd = (state.db.roundLogs || []).find((x) => x.id === toggleHisBtn.dataset.toggleRoundHis);
         if (rd) {
           rd.hisEntered = !rd.hisEntered;
+          for (const m of state.db.medEvents || []) {
+            if (m.roundId === rd.id) m.hisEntered = rd.hisEntered;
+          }
+          saveDb();
+          renderAll();
+        }
+        return;
+      }
+
+      const toggleMedHisBtn = e.target.closest("[data-toggle-med-his]");
+      if (toggleMedHisBtn) {
+        e.stopPropagation();
+        const ev = (state.db.medEvents || []).find((m) => m.id === toggleMedHisBtn.dataset.toggleMedHis);
+        if (ev) {
+          ev.hisEntered = !isMedEventHisEntered(ev);
           saveDb();
           renderAll();
         }
