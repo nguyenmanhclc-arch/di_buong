@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="styles.css?v=27" />
+  <link rel="stylesheet" href="styles.css?v=28" />
 </head>
 <body>
   <!-- AUTH LOGIN GATE (Shown automatically when Supabase Cloud is configured and user is not logged in) -->
@@ -339,7 +339,8 @@
                     <div class="chart-legend">
                       <span><i class="legend-dot sys"></i> Tâm thu (SYS)</span>
                       <span><i class="legend-dot dia"></i> Tâm trương (DIA)</span>
-                      <span><i class="legend-band danger"></i> Ngưỡng cao (&ge;140)</span>
+                      <span><i class="legend-band normal"></i> Mục tiêu (&lt;130/80)</span>
+                      <span><i class="legend-band danger"></i> Ngưỡng THA (&ge;140/90)</span>
                     </div>
                   </div>
                   <div class="chart-container" id="bpChartContainer"></div>
@@ -658,6 +659,26 @@
 
                   <!-- Checklist Criteria Container -->
                   <div id="scoreCriteriaList" class="score-criteria-list"></div>
+
+                  <!-- Hypertensive Emergency & Acute Stroke Calculator (VSH/VNHA 2026) -->
+                  <div id="scoreHtnCrisisBox" class="hidden">
+                    <div class="htn-crisis-inputs">
+                      <div class="form-group">
+                        <label for="htnCrisisSysInput">HATT hiện tại (mmHg)</label>
+                        <input type="number" id="htnCrisisSysInput" min="40" max="300" placeholder="VD: 195" />
+                      </div>
+                      <div class="form-group">
+                        <label for="htnCrisisDiaInput">HATTr hiện tại (mmHg)</label>
+                        <input type="number" id="htnCrisisDiaInput" min="20" max="200" placeholder="VD: 110" />
+                      </div>
+                      <div class="htn-map-box">
+                        <span class="htn-map-label">HA trung bình (MAP)</span>
+                        <strong id="htnCrisisMapBadge">— mmHg</strong>
+                      </div>
+                    </div>
+                    <div id="htnCrisisScenarios" class="htn-scenarios-wrap"></div>
+                    <div id="htnCrisisGuidanceBox" class="htn-guidance-card"></div>
+                  </div>
 
                   <!-- eGFR & BMI Calculator Container (shown when tab === 'egfr_bmi') -->
                   <div id="scoreEgfrBmiBox" class="hidden">
@@ -1425,6 +1446,7 @@
                 <input type="number" id="roundTempInput" step="0.1" min="32" max="43" placeholder="°C" />
               </div>
             </div>
+            <div id="roundVitalsLiveAlert" class="live-alert hidden" style="margin-top:8px;"></div>
             <div class="form-group" style="margin-top:8px;">
               <input type="text" id="roundVitalsNoteInput" placeholder="Diễn biến lâm sàng / Triệu chứng hôm nay (VD: Bệnh nhân tỉnh, đỡ đau đầu, phổi không ran...)" />
             </div>
@@ -1597,9 +1619,9 @@
   <div id="printSheetArea" class="print-only"></div>
 
   <script src="config.js"></script>
-  <script src="storage.js?v=25"></script>
-  <script src="charts.js"></script>
-  <script src="scores.js"></script>
-  <script src="app.js?v=27"></script>
+  <script src="storage.js?v=28"></script>
+  <script src="charts.js?v=28"></script>
+  <script src="scores.js?v=28"></script>
+  <script src="app.js?v=28"></script>
 </body>
 </html>

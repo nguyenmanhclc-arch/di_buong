@@ -122,19 +122,24 @@
       );
     }
 
-    const ticks = [60, 80, 90, 100, 120, 140, 160, 180, 200].filter((v) => v >= yMin && v <= yMax);
+    const ticks = [60, 80, 90, 100, 120, 130, 140, 160, 180, 200].filter((v) => v >= yMin && v <= yMax);
     for (const tv of ticks) {
       const y = yPos(tv);
       const isAlertLine = tv === 140 || tv === 90;
+      const isTargetLine = tv === 130 || tv === 80;
       svg.appendChild(
         createSvgEl("line", {
           x1: pad.left,
           y1: y,
           x2: pad.left + plotW,
           y2: y,
-          stroke: isAlertLine ? "rgba(201, 42, 42, 0.45)" : "#dce6ef",
-          "stroke-width": isAlertLine ? 1.2 : 1,
-          "stroke-dasharray": isAlertLine ? "5 4" : "none",
+          stroke: isAlertLine
+            ? "rgba(201, 42, 42, 0.45)"
+            : isTargetLine
+            ? "rgba(26, 135, 84, 0.42)"
+            : "#dce6ef",
+          "stroke-width": isAlertLine ? 1.2 : isTargetLine ? 1.1 : 1,
+          "stroke-dasharray": isAlertLine ? "5 4" : isTargetLine ? "3 3" : "none",
         })
       );
       const lbl = createSvgEl("text", {
@@ -142,8 +147,8 @@
         y: y + 4,
         "text-anchor": "end",
         "font-size": 11,
-        fill: isAlertLine ? "#c92a2a" : "#566d80",
-        "font-weight": isAlertLine ? "700" : "400",
+        fill: isAlertLine ? "#c92a2a" : isTargetLine ? "#187a52" : "#566d80",
+        "font-weight": isAlertLine || isTargetLine ? "700" : "400",
       });
       lbl.textContent = String(tv);
       svg.appendChild(lbl);
@@ -263,13 +268,14 @@
         if (r.temp != null && r.temp !== "") extras.push(`t°: ${r.temp}°C`);
         const extraLine = extras.length ? `<div>${escapeHtml(extras.join(" · "))}</div>` : "";
         const noteLine = r.note ? `<div style="margin-top:4px;opacity:.9;">Ghi chú: ${escapeHtml(r.note)}</div>` : "";
+        const bpDetail = evalRes.bpClass ? `${evalRes.bpClass.label}${evalRes.bpClass.map ? ` · MAP ${evalRes.bpClass.map}` : ""}` : evalRes.label;
         showTooltip(
           container,
           tip,
           relX,
           relY,
           `<div><strong>${formatDateVN(r.date)} ${r.time || ""} (${r.session || ""})</strong></div>
-           <div>Huyết áp: <strong>${r.sys}/${r.dia} mmHg</strong></div>
+           <div>Huyết áp: <strong>${r.sys}/${r.dia} mmHg</strong> (${escapeHtml(bpDetail)})</div>
            <div>Nhịp tim: <strong>${r.hr} lần/phút</strong></div>${extraLine}
            <div>Đánh giá: <strong>${escapeHtml(evalRes.label)}</strong></div>${noteLine}`
         );

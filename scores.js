@@ -1,21 +1,307 @@
 /**
  * Đi buồng — Clinical Scoring & Bedside Calculators Module
  * Includes:
- *   1. PADUA Prediction Score (VTE risk in hospitalized medical patients)
- *   2. IMPROVE Bleeding Risk Score (Bleeding risk in hospitalized medical patients)
- *   3. CHA2DS2-VASc (Stroke risk in atrial fibrillation)
- *   4. HAS-BLED (Major bleeding risk on anticoagulation)
- *   5. CURB-65 (Community-acquired pneumonia severity)
- *   6. qSOFA (Quick bedside sepsis screening)
- *   7. eGFR (CKD-EPI 2021) & BMI Calculator
+ *   [Tăng huyết áp — VSH/VNHA 2026]
+ *   1. Phân tầng Nguy cơ Tim mạch THA (VSH/VNHA 2026 — Hình 7.2 & Bảng 10.2)
+ *   2. Thang điểm Suy yếu Lâm sàng — Clinical Frailty Scale (CFS 1–9 — Hình 15.1)
+ *   3. Bảng câu hỏi FRAIL — Sàng lọc suy yếu nhanh (Bảng 15.5)
+ *   4. Công cụ Xử trí THA Cấp cứu & Đột quỵ cấp (Bảng 12.13 & Bảng 16.1–16.2)
+ *   [Nội khoa, Huyết khối & Lão khoa]
+ *   5. PADUA Prediction Score (VTE risk)
+ *   6. IMPROVE Bleeding Risk Score
+ *   7. CHA2DS2-VASc & 8. HAS-BLED
+ *   9. CURB-65 & 10. qSOFA & 11. Morse Fall Scale
+ *   [Cơ xương khớp]
+ *   12. Bệnh Gút (ACR/EULAR 2015) & 13. Bệnh Gút (Bennet & Wood)
+ *   14. Viêm khớp dạng thấp (ACR/EULAR 2010)
+ *   [Tính nhanh]
+ *   15. eGFR (CKD-EPI 2021) & BMI Calculator
  */
 
 (function (global) {
   "use strict";
 
   const CHECKLIST_SCORES = [
+    // =========================================================================
+    // NHÓM 1: TĂNG HUYẾT ÁP — KHUYẾN CÁO VSH/VNHA 2026
+    // =========================================================================
+    {
+      id: "vnha_cv_risk",
+      category: "Tăng huyết áp (VNHA 2026)",
+      shortName: "Nguy cơ tim mạch THA (VNHA 2026)",
+      title: "Phân tầng nguy cơ tim mạch THA (VSH/VNHA 2026)",
+      subtitle: "Bảng kiểm phân tầng nguy cơ tim mạch (Hình 7.2, Bảng 7.1 & Bảng 10.2)",
+      criteria: [
+        {
+          id: "bp_pre",
+          sectionTitle: "1. Mức huyết áp tại phòng khám (chọn 1 mức — Bảng 3.2)",
+          label: "Tiền tăng huyết áp (130 – 139 / 80 – 89 mmHg)",
+          detail: "Đo đúng kỹ thuật ≥ 2 lần khám",
+          points: 0,
+          group: "vnha_bp",
+          badgeText: "Tiền THA",
+        },
+        {
+          id: "bp_g1",
+          label: "Tăng huyết áp độ 1 (140 – 159 / 90 – 99 mmHg)",
+          detail: "Bao gồm THA tâm thu đơn độc 140–159 / <90 mmHg",
+          points: 0,
+          group: "vnha_bp",
+          badgeText: "Độ 1",
+        },
+        {
+          id: "bp_g2",
+          label: "Tăng huyết áp độ 2 (≥ 160 / ≥ 100 mmHg)",
+          detail: "Mọi bệnh nhân THA độ 2 đều thuộc tầng Nguy cơ cao",
+          points: 0,
+          group: "vnha_bp",
+          badgeText: "Độ 2",
+        },
+        {
+          id: "rf_age",
+          sectionTitle: "2. Yếu tố nguy cơ chuẩn & Hội chứng CKM GĐ 1–2 (Bảng 7.1)",
+          label: "Tuổi cao (Nam ≥ 55 tuổi hoặc Nữ ≥ 65 tuổi)",
+          detail: "",
+          points: 1,
+          badgeText: "YTNC",
+        },
+        {
+          id: "rf_smoke",
+          label: "Hút thuốc lá (hiện tại hoặc mới bỏ)",
+          detail: "",
+          points: 1,
+          badgeText: "YTNC",
+        },
+        {
+          id: "rf_lipid",
+          label: "Rối loạn lipid máu",
+          detail: "Cholesterol TP >4,9; LDL-C >3,0; HDL-C <1,0 (nam)/<1,2 (nữ); TG >1,7 mmol/L",
+          points: 1,
+          badgeText: "YTNC",
+        },
+        {
+          id: "rf_predm",
+          label: "Tiền đái tháo đường / Đường huyết đói 5,6 – 6,9 mmol/L",
+          detail: "Hoặc rối loạn dung nạp glucose / HbA1c 5,7 – 6,4%",
+          points: 1,
+          badgeText: "YTNC",
+        },
+        {
+          id: "rf_obese",
+          label: "Thừa cân / Béo phì hoặc Béo bụng (CKM GĐ 1)",
+          detail: "BMI ≥ 25 kg/m² (Châu Á) hoặc vòng eo ≥ 90 cm (nam) / ≥ 80 cm (nữ)",
+          points: 1,
+          badgeText: "YTNC",
+        },
+        {
+          id: "rf_fam",
+          label: "Tiền sử gia đình bệnh tim mạch sớm",
+          detail: "Nam < 55 tuổi, Nữ < 65 tuổi",
+          points: 1,
+          badgeText: "YTNC",
+        },
+        {
+          id: "rf_hr_ua",
+          label: "Nhịp tim lúc nghỉ > 80 lần/phút hoặc Tăng acid uric máu",
+          detail: "",
+          points: 1,
+          badgeText: "YTNC",
+        },
+        {
+          id: "ckm_2",
+          label: "Hội chứng chuyển hóa (≥ 3/5 tiêu chí) hoặc CKM GĐ 2",
+          detail: "Tăng TG, béo bụng, HDL thấp, tiền ĐTĐ, hoặc BTM nguy cơ TB–cao KDIGO",
+          points: 0,
+          badgeText: "CKM 2",
+        },
+        {
+          id: "hmod_lvh",
+          sectionTitle: "3. Tổn thương cơ quan đích (HMOD), CKM ≥ 3, ĐTĐ & Bệnh TM xác định",
+          label: "Phì đại thất trái (ECG / Siêu âm tim) hoặc Xơ vữa ĐM cảnh / ABI < 0,9",
+          detail: "Tổn thương cơ quan đích chưa triệu chứng (HMOD)",
+          points: 0,
+          badgeText: "HMOD",
+        },
+        {
+          id: "hmod_ckd",
+          label: "Bệnh thận mạn (eGFR < 60) hoặc Albumin niệu (UACR ≥ 30 mg/g)",
+          detail: "BTM GĐ 3–5 hoặc có tiểu đạm vi thể/đại thể",
+          points: 0,
+          badgeText: "HMOD/CKM",
+        },
+        {
+          id: "hmod_ckm3",
+          label: "Bệnh võng mạc THA độ III–IV hoặc CKM giai đoạn 3",
+          detail: "Xơ vữa dưới lâm sàng (CAC ≥300), suy tim tiền lâm sàng, hoặc SCORE2-AP/PREVENT nguy cơ cao",
+          points: 0,
+          badgeText: "CKM 3",
+        },
+        {
+          id: "cond_dm",
+          label: "Đái tháo đường (có hoặc chưa có biến chứng)",
+          detail: "Khởi trị thuốc hạ áp từ ≥ 130/80 mmHg (Bảng 12.2)",
+          points: 0,
+          badgeText: "Nguy cơ cao",
+        },
+        {
+          id: "cond_cvd",
+          label: "Bệnh tim mạch xác định (CKM GĐ 4)",
+          detail: "Đột quỵ / TIA, Bệnh mạch vành (NMCT, ĐTN, tái thông), Suy tim, Rung nhĩ, Bệnh ĐM ngoại biên",
+          points: 0,
+          badgeText: "Nguy cơ cao",
+        },
+      ],
+      interpret(score, checkedIds) {
+        const hasBp2 = checkedIds.includes("bp_g2");
+        const hasBp1 = checkedIds.includes("bp_g1");
+        const hasBpPre = checkedIds.includes("bp_pre");
+        const bpLevel = hasBp2 ? 2 : hasBp1 ? 1 : hasBpPre ? 0 : -1;
+
+        const rfCount = checkedIds.filter((id) => id.startsWith("rf_")).length;
+        const hasCkm2 = checkedIds.includes("ckm_2");
+        const hasHmodOrCkm3 = checkedIds.some((id) => id.startsWith("hmod_"));
+        const hasDmOrCvd = checkedIds.includes("cond_dm") || checkedIds.includes("cond_cvd");
+
+        if (bpLevel === -1) {
+          return {
+            severity: "normal",
+            displayScore: "Chọn mức HA",
+            level: "Chưa chọn mức huyết áp",
+            recommendation: "Chọn mức huyết áp ở mục 1 (Tiền THA / THA độ 1 / THA độ 2) cùng các yếu tố nguy cơ để phân tầng theo Hình 7.2 VSH/VNHA 2026.",
+          };
+        }
+
+        const isHigh = bpLevel === 2 || rfCount >= 3 || hasHmodOrCkm3 || hasDmOrCvd;
+        if (isHigh) {
+          const triggerNote = bpLevel === 0
+            ? "Tiền THA (≥130/80) kèm nguy cơ cao: Khởi trị thuốc hạ áp ngay (nếu ĐTĐ/BTM/BMV/Đột quỵ/HMOD/CKM ≥3) cùng thay đổi lối sống."
+            : "Khởi trị thuốc hạ áp NGAY bằng viên phối hợp đôi liều thấp (ACEi/ARB + CCB hoặc Thiazide-like) kết hợp thay đổi lối sống.";
+          return {
+            severity: "danger",
+            displayScore: "Nguy cơ CAO",
+            level: `Nguy cơ tim mạch CAO (${bpLevel === 2 ? "THA độ 2" : bpLevel === 1 ? "THA độ 1" : "Tiền THA"} · ${rfCount} YTNC)`,
+            recommendation: `${triggerNote} Mục tiêu HA: < 130/80 mmHg (có thể < 120/80 nếu dung nạp; người ≥80t hoặc suy yếu đánh giá thêm CFS). Xem xét Statin & kiểm soát đa yếu tố.`,
+          };
+        }
+
+        const isModerate = bpLevel === 1 || (bpLevel === 0 && (rfCount >= 1 || hasCkm2));
+        if (isModerate) {
+          if (bpLevel === 1) {
+            return {
+              severity: "warning",
+              displayScore: "Nguy cơ TB",
+              level: `Nguy cơ tim mạch TRUNG BÌNH (THA độ 1 · ${rfCount} YTNC)`,
+              recommendation: "Khởi trị thuốc hạ áp ngay (ưu tiên phối hợp đôi liều thấp; đơn trị nếu người cao tuổi suy yếu) + thay đổi lối sống tích cực. Mục tiêu HA: < 130/80 mmHg nếu dung nạp.",
+            };
+          }
+          return {
+            severity: "warning",
+            displayScore: "Nguy cơ TB",
+            level: `Nguy cơ tim mạch TRUNG BÌNH (Tiền THA · ${rfCount} YTNC${hasCkm2 ? " · CKM 2" : ""})`,
+            recommendation: "Thay đổi lối sống tích cực; cân nhắc khởi trị thuốc hạ áp ngay khi HA ≥130/80 nếu có tiền ĐTĐ, béo phì hoặc CKM GĐ 2 (Bảng 12.2). Đánh giá lại sau 3 tháng.",
+          };
+        }
+
+        return {
+          severity: "normal",
+          displayScore: "Nguy cơ THẤP",
+          level: "Nguy cơ tim mạch THẤP (Tiền THA · 0 YTNC)",
+          recommendation: "Can thiệp thay đổi lối sống tích cực (ăn nhạt <5g muối/ngày, vận động ≥150 phút/tuần, kiểm soát cân nặng); chưa cần thuốc hạ áp ngay, theo dõi lại sau 3–6 tháng.",
+        };
+      },
+    },
+    {
+      id: "cfs_2026",
+      category: "Tăng huyết áp (VNHA 2026)",
+      shortName: "Suy yếu lâm sàng CFS (VNHA 2026)",
+      title: "Thang điểm Suy yếu Lâm sàng (Clinical Frailty Scale 1–9)",
+      subtitle: "Xác định mục tiêu huyết áp ở người cao tuổi theo mức độ suy yếu (Hình 15.1 — VSH/VNHA 2026)",
+      criteria: [
+        { id: "cfs_1", label: "CFS 1 — Rất khỏe mạnh (Very Fit)", detail: "Khỏe mạnh, năng động, tập thể dục thường xuyên, thuộc nhóm khỏe nhất cùng độ tuổi", points: 1, group: "cfs_lvl", badgeText: "CFS 1" },
+        { id: "cfs_2", label: "CFS 2 — Khỏe mạnh (Fit)", detail: "Không có triệu chứng bệnh đang hoạt động, ít khỏe hơn mức 1 nhưng vẫn vận động đều", points: 2, group: "cfs_lvl", badgeText: "CFS 2" },
+        { id: "cfs_3", label: "CFS 3 — Quản lý tốt (Managing Well)", detail: "Các bệnh mạn tính được kiểm soát tốt, ít tập luyện ngoài đi bộ sinh hoạt", points: 3, group: "cfs_lvl", badgeText: "CFS 3" },
+        { id: "cfs_4", label: "CFS 4 — Suy yếu rất nhẹ (Very Mild Frailty)", detail: "Không phụ thuộc người khác, nhưng triệu chứng làm chậm hoạt động hoặc dễ mệt ban ngày", points: 4, group: "cfs_lvl", badgeText: "CFS 4" },
+        { id: "cfs_5", label: "CFS 5 — Suy yếu nhẹ (Mild Frailty)", detail: "Chậm chạp rõ hơn, cần hỗ trợ một số hoạt động phức tạp (tài chính, uống thuốc, đi lại xa)", points: 5, group: "cfs_lvl", badgeText: "CFS 5" },
+        { id: "cfs_6", label: "CFS 6 — Suy yếu trung bình (Moderate Frailty)", detail: "Cần hỗ trợ mọi hoạt động ngoài trời, việc nhà, leo cầu thang, tắm rửa", points: 6, group: "cfs_lvl", badgeText: "CFS 6" },
+        { id: "cfs_7", label: "CFS 7 — Suy yếu nghiêm trọng (Severe Frailty)", detail: "Phụ thuộc hoàn toàn về chăm sóc cá nhân (thể chất hoặc nhận thức), chưa có nguy cơ tử vong trong 6 tháng", points: 7, group: "cfs_lvl", badgeText: "CFS 7" },
+        { id: "cfs_8", label: "CFS 8 — Suy yếu rất nghiêm trọng (Very Severe Frailty)", detail: "Phụ thuộc hoàn toàn, gần cuối đời, thường không hồi phục ngay cả khi mắc bệnh nhẹ", points: 8, group: "cfs_lvl", badgeText: "CFS 8" },
+        { id: "cfs_9", label: "CFS 9 — Mắc bệnh giai đoạn cuối (Terminally Ill)", detail: "Tiên lượng sống < 6 tháng (dù mức độ suy yếu thể chất không rõ rệt)", points: 9, group: "cfs_lvl", badgeText: "CFS 9" },
+      ],
+      interpret(score) {
+        if (!score) {
+          return {
+            severity: "normal",
+            displayScore: "Chọn mức CFS",
+            level: "Chưa chọn mức suy yếu (1–9)",
+            recommendation: "Chọn 1 mức từ CFS 1 đến CFS 9 để xác định mục tiêu huyết áp cá thể hóa theo Hình 15.1 (VSH/VNHA 2026). Lưu vào hồ sơ để tự cập nhật mục tiêu HA của bệnh nhân.",
+          };
+        }
+        if (score >= 7) {
+          return {
+            severity: "danger",
+            displayScore: `CFS ${score}`,
+            level: `Suy yếu nghiêm trọng / Giai đoạn cuối (CFS ${score})`,
+            recommendation: "Mục tiêu HA: CÁ THỂ HÓA (cân nhắc mục tiêu ít nghiêm ngặt hơn, VD < 150/90 mmHg). Ưu tiên an toàn, tránh hạ áp quá mức, theo dõi hạ HA tư thế và xem xét giảm bớt thuốc nếu có tác dụng phụ.",
+          };
+        }
+        if (score >= 5) {
+          return {
+            severity: "warning",
+            displayScore: `CFS ${score}`,
+            level: `Suy yếu nhẹ – trung bình (CFS ${score})`,
+            recommendation: "Mục tiêu HA: < 140/90 mmHg tùy khả năng dung nạp. Khởi trị liều thấp, chỉnh liều thận trọng và theo dõi sát hạ huyết áp tư thế đứng, nguy cơ trượt ngã.",
+          };
+        }
+        return {
+          severity: "normal",
+          displayScore: `CFS ${score}`,
+          level: `Không suy yếu / Suy yếu rất nhẹ (CFS ${score})`,
+          recommendation: "Mục tiêu HA: < 130/80 mmHg nếu dung nạp tốt (ở người ≥80 tuổi: < 140/90, có thể < 130/80 nếu dung nạp). Áp dụng chiến lược điều trị chuẩn VSH/VNHA 2026.",
+        };
+      },
+    },
+    {
+      id: "frail_2026",
+      category: "Tăng huyết áp (VNHA 2026)",
+      shortName: "Sàng lọc suy yếu FRAIL (VNHA 2026)",
+      title: "Bảng câu hỏi FRAIL đánh giá suy yếu (Bảng 15.5 — VNHA 2026)",
+      subtitle: "Sàng lọc nhanh tình trạng suy yếu ở người cao tuổi tăng huyết áp (5 tiêu chí, 0–5 điểm)",
+      criteria: [
+        { id: "frail_f", label: "F — Mệt mỏi (Fatigue)", detail: "Cảm thấy mệt mỏi trong phần lớn hoặc toàn bộ thời gian suốt 4 tuần qua", points: 1 },
+        { id: "frail_r", label: "R — Sức bền (Resistance)", detail: "Khó khăn khi tự đi lên 10 bậc cầu thang mà không nghỉ và không cần dụng cụ hỗ trợ", points: 1 },
+        { id: "frail_a", label: "A — Đi lại (Ambulation)", detail: "Khó khăn khi tự đi bộ vài trăm mét không cần trợ giúp", points: 1 },
+        { id: "frail_i", label: "I — Đa bệnh lý (Illnesses ≥ 5)", detail: "Mắc từ 5 bệnh đồng mắc trở lên (THA, ĐTĐ, ung thư, COPD, BMV, suy tim, đột quỵ, viêm khớp, BTM...)", points: 1 },
+        { id: "frail_l", label: "L — Sụt cân (Loss of weight)", detail: "Sụt cân > 5% trọng lượng cơ thể trong vòng 1 năm qua", points: 1 },
+      ],
+      interpret(score) {
+        if (score >= 3) {
+          return {
+            severity: "danger",
+            level: `Suy yếu — Frail (${score}/5 điểm)`,
+            recommendation: "Bệnh nhân có hội chứng suy yếu. Nên chấm thêm CFS (1–9) để cá thể hóa mục tiêu HA (<140/90 hoặc ít nghiêm ngặt hơn), chỉnh liều chậm và đánh giá hạ HA tư thế.",
+          };
+        }
+        if (score >= 1) {
+          return {
+            severity: "warning",
+            level: `Tiền suy yếu — Pre-frail (${score}/5 điểm)`,
+            recommendation: "Giai đoạn tiền suy yếu. Can thiệp dinh dưỡng & vận động, theo dõi dung nạp thuốc hạ áp và hạ huyết áp tư thế đứng.",
+          };
+        }
+        return {
+          severity: "normal",
+          level: "Khỏe mạnh — Không suy yếu (0/5 điểm)",
+          recommendation: "Không có dấu hiệu suy yếu. Áp dụng mục tiêu huyết áp tiêu chuẩn theo độ tuổi (<130/80 mmHg nếu dung nạp tốt).",
+        };
+      },
+    },
+
+    // =========================================================================
+    // NHÓM 2: HUYẾT KHỐI & XUẤT HUYẾT
+    // =========================================================================
     {
       id: "padua",
+      category: "Huyết khối & Xuất huyết",
       shortName: "PADUA",
       title: "Thang điểm PADUA",
       subtitle: "Đánh giá nguy cơ huyết khối tĩnh mạch (VTE) ở bệnh nhân nội khoa nằm viện",
@@ -49,6 +335,7 @@
     },
     {
       id: "improve",
+      category: "Huyết khối & Xuất huyết",
       shortName: "IMPROVE",
       title: "Thang điểm IMPROVE Bleeding",
       subtitle: "Đánh giá nguy cơ xuất huyết ở bệnh nhân nội khoa nằm viện (kết hợp cùng PADUA)",
@@ -84,12 +371,13 @@
     },
     {
       id: "cha2ds2vasc",
+      category: "Huyết khối & Xuất huyết",
       shortName: "CHA₂DS₂-VASc",
       title: "Thang điểm CHA₂DS₂-VASc",
       subtitle: "Đánh giá nguy cơ đột quỵ ở bệnh nhân rung nhĩ không do bệnh van tim",
       criteria: [
         { id: "chf", label: "C — Suy tim sung huyết / Rối loạn chức năng thất trái", detail: "", points: 1 },
-        { id: "htn", label: "H — Tăng huyết áp", detail: "Đang điều trị hoặc HA > 140/90 mmHg", points: 1 },
+        { id: "htn", label: "H — Tăng huyết áp", detail: "Đang điều trị hoặc HA ≥ 140/90 mmHg", points: 1 },
         { id: "age75", label: "A₂ — Tuổi ≥ 75", detail: "", points: 2, group: "ch_age", autoAgeMin: 75 },
         { id: "age65_74", label: "A — Tuổi 65 – 74", detail: "", points: 1, group: "ch_age", autoAgeMin: 65, autoAgeMax: 74 },
         { id: "dm", label: "D — Đái tháo đường", detail: "", points: 1 },
@@ -123,6 +411,7 @@
     },
     {
       id: "hasbled",
+      category: "Huyết khối & Xuất huyết",
       shortName: "HAS-BLED",
       title: "Thang điểm HAS-BLED",
       subtitle: "Đánh giá nguy cơ xuất huyết nặng ở bệnh nhân rung nhĩ dùng thuốc chống đông",
@@ -152,8 +441,13 @@
         };
       },
     },
+
+    // =========================================================================
+    // NHÓM 3: NỘI KHOA & AN TOÀN NGƯỜI BỆNH
+    // =========================================================================
     {
       id: "curb65",
+      category: "Nội khoa & An toàn NB",
       shortName: "CURB-65",
       title: "Thang điểm CURB-65",
       subtitle: "Đánh giá mức độ nặng viêm phổi mắc phải cộng đồng (CAP)",
@@ -188,6 +482,7 @@
     },
     {
       id: "qsofa",
+      category: "Nội khoa & An toàn NB",
       shortName: "qSOFA",
       title: "Thang điểm qSOFA",
       subtitle: "Sàng lọc nhanh nguy cơ tiên lượng xấu / nhiễm khuẩn huyết tại giường",
@@ -213,6 +508,7 @@
     },
     {
       id: "morse",
+      category: "Nội khoa & An toàn NB",
       shortName: "Nguy cơ trượt ngã (Morse)",
       title: "Thang điểm đánh giá nguy cơ trượt ngã (Morse Fall Scale)",
       subtitle: "Sàng lọc và phân tầng nguy cơ té ngã ở bệnh nhân nội trú (chuẩn Bộ Y tế)",
@@ -248,8 +544,13 @@
         };
       },
     },
+
+    // =========================================================================
+    // NHÓM 4: CƠ XƯƠNG KHỚP
+    // =========================================================================
     {
       id: "gout_2015",
+      category: "Cơ xương khớp",
       shortName: "Bệnh Gút (ACR/EULAR 2015)",
       title: "Tiêu chuẩn phân loại Bệnh Gút (ACR/EULAR 2015)",
       subtitle: "Áp dụng khi có ≥ 1 đợt sưng/đau khớp ngoại vi hoặc bao thanh dịch (ngưỡng chẩn đoán ≥ 8 điểm)",
@@ -295,6 +596,7 @@
     },
     {
       id: "gout_bennet_wood",
+      category: "Cơ xương khớp",
       shortName: "Bệnh Gút (Bennet & Wood)",
       title: "Tiêu chuẩn chẩn đoán Bệnh Gút (Bennet & Wood 1968)",
       subtitle: "Tiêu chuẩn lâm sàng kinh điển: Chẩn đoán xác định khi có tiêu chuẩn A hoặc ≥ 2/4 tiêu chuẩn B",
@@ -329,6 +631,7 @@
     },
     {
       id: "ra_2010",
+      category: "Cơ xương khớp",
       shortName: "Viêm khớp dạng thấp (ACR/EULAR 2010)",
       title: "Tiêu chuẩn phân loại Viêm khớp dạng thấp (ACR/EULAR 2010)",
       subtitle: "Áp dụng khi có ≥ 1 khớp viêm màng hoạt dịch lâm sàng không do bệnh khác (ngưỡng chẩn đoán ≥ 6/10 điểm)",
@@ -358,6 +661,296 @@
       },
     },
   ];
+
+  // ===========================================================================
+  // CÔNG CỤ XỬ TRÍ THA CẤP CỨU & ĐỘT QUỴ CẤP (VSH/VNHA 2026 — Bảng 12.13 & 16.1–16.2)
+  // ===========================================================================
+  const HTN_CRISIS_SCENARIOS = [
+    {
+      id: "ich_150_220",
+      group: "Đột quỵ cấp (Bảng 12.13)",
+      name: "Xuất huyết não (XHN) cấp — HATT 150–220",
+      threshold: "HATT 150 – 220 mmHg",
+      target: "HATT 130 – < 140 mmHg (duy trì ≥ 7 ngày)",
+      firstLine: "Nicardipine IV (5 mg/giờ, tăng 2,5 mg/giờ mỗi 5p, tối đa 15 mg/giờ) hoặc Labetalol IV",
+      caution: "Hạ HA sớm, êm dịu, tránh dao động mạnh và KHÔNG hạ HATT < 130 mmHg.",
+      evaluate(sys, dia, map) {
+        if (sys >= 150 && sys <= 220) {
+          return {
+            severity: "danger",
+            actionTitle: "Cần hạ HA sớm & êm dịu về 130 – < 140 mmHg",
+            numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) → Đưa HATT về 130 – < 140 mmHg (giảm ~${Math.max(0, sys - 139)}–${Math.max(0, sys - 130)} mmHg), tránh < 130 mmHg.`,
+          };
+        }
+        if (sys > 220) {
+          return {
+            severity: "danger",
+            actionTitle: "HATT > 220 mmHg — Chuyển mục tiêu thận trọng 160–180 mmHg",
+            numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) → Hạ thận trọng về 160 – 180 mmHg, KHÔNG hạ < 130 mmHg.`,
+          };
+        }
+        return {
+          severity: "normal",
+          actionTitle: "Đang trong ngưỡng mục tiêu / dưới ngưỡng can thiệp XHN cấp",
+          numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) → Theo dõi sát, duy trì ổn định 130 – < 140 mmHg, tránh tụt HA.`,
+        };
+      },
+    },
+    {
+      id: "ich_gt220",
+      group: "Đột quỵ cấp (Bảng 12.13)",
+      name: "Xuất huyết não (XHN) cấp — HATT > 220",
+      threshold: "HATT > 220 mmHg",
+      target: "HATT 160 – 180 mmHg (tránh < 130 mmHg)",
+      firstLine: "Nicardipine IV (5 → 15 mg/giờ) hoặc Labetalol IV (truyền liên tục)",
+      caution: "Hạ thận trọng, theo dõi sát tri giác & tưới máu não; tuyệt đối không hạ quá sâu < 130 mmHg.",
+      evaluate(sys, dia, map) {
+        if (sys > 220) {
+          return {
+            severity: "danger",
+            actionTitle: "Cần truyền IV hạ thận trọng về 160 – 180 mmHg",
+            numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) → Đưa HATT về 160 – 180 mmHg (giảm ~${sys - 180}–${sys - 160} mmHg), không hạ < 130 mmHg.`,
+          };
+        }
+        return {
+          severity: "warning",
+          actionTitle: "HATT ≤ 220 mmHg — Xem xét mục tiêu 130 – < 140 mmHg",
+          numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) → Nếu 150–220 mmHg, hạ êm dịu về 130 – < 140 mmHg.`,
+        };
+      },
+    },
+    {
+      id: "ais_no_reperf",
+      group: "Đột quỵ cấp (Bảng 12.13)",
+      name: "Nhồi máu não (NMN) cấp — KHÔNG tái tưới máu",
+      threshold: "HATT ≥ 220 hoặc HATTr ≥ 120 mmHg",
+      target: "Giảm ≈ 15% trong 24 giờ đầu (nếu ≥ 220/120)",
+      firstLine: "Nicardipine IV hoặc Labetalol IV (chỉ khi ≥ 220/120 mmHg)",
+      caution: "Nếu HA < 220/120 mmHg: KHÔNG hạ áp chủ động trong 48–72 giờ đầu (Class III — không có lợi). Khởi/tái trị thuốc uống sau ≥ 3 ngày khi ổn định & HA ≥ 140/90.",
+      evaluate(sys, dia, map) {
+        if (sys >= 220 || dia >= 120) {
+          const tgtSys = Math.round(sys * 0.85);
+          const tgtDia = Math.round(dia * 0.85);
+          const tgtMap = Math.round(map * 0.85);
+          return {
+            severity: "danger",
+            actionTitle: "Vượt ngưỡng 220/120 — Giảm khoảng 15% trong 24 giờ đầu",
+            numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) → Mục tiêu sau giảm 15%: khoảng ${tgtSys}/${tgtDia} mmHg (MAP ~${tgtMap}).`,
+          };
+        }
+        return {
+          severity: "normal",
+          actionTitle: "KHÔNG hạ huyết áp chủ động trong 48–72 giờ đầu",
+          numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) < 220/120 → Duy trì tưới máu não (Class III: không khởi/tái trị thuốc hạ áp trong 48–72h trừ khi có bệnh đồng mắc cấp cứu khác).`,
+        };
+      },
+    },
+    {
+      id: "ais_rtpa",
+      group: "Đột quỵ cấp (Bảng 12.13)",
+      name: "NMN cấp — Tiêu sợi huyết (rtPA / TNK)",
+      threshold: "Trước tiêm > 185/110 · Trong/sau 24h ≥ 180/105",
+      target: "Trước tiêm < 185/110 · Duy trì < 180/105 mmHg trong 24 giờ",
+      firstLine: "Labetalol IV (10–20 mg IV 1–2p) hoặc Nicardipine IV (5 → 15 mg/giờ)",
+      caution: "Không truyền thuốc tiêu sợi huyết nếu chưa kiểm soát HA < 185/110 mmHg; theo dõi HA mỗi 15 phút trong 2 giờ đầu.",
+      evaluate(sys, dia, map) {
+        if (sys >= 185 || dia >= 110) {
+          return {
+            severity: "danger",
+            actionTitle: "Chưa đạt ngưỡng tiêm rtPA/TNK — Cần hạ ngay < 185/110 mmHg",
+            numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) → Hạ xuống < 185/110 trước tiêm, sau đó giữ < 180/105 trong 24 giờ.`,
+          };
+        }
+        if (sys >= 180 || dia >= 105) {
+          return {
+            severity: "warning",
+            actionTitle: "Vượt ngưỡng duy trì 24h sau rtPA/TNK (< 180/105 mmHg)",
+            numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) → Nếu đã truyền rtPA/TNK, cần hạ xuống < 180/105 mmHg.`,
+          };
+        }
+        return {
+          severity: "normal",
+          actionTitle: "Đạt ngưỡng an toàn cho tiêu sợi huyết (< 180/105 mmHg)",
+          numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) → Tiếp tục theo dõi sát, tránh tụt HA.`,
+        };
+      },
+    },
+    {
+      id: "ais_evt",
+      group: "Đột quỵ cấp (Bảng 12.13)",
+      name: "NMN cấp — Sau lấy huyết khối cơ học (EVT)",
+      threshold: "Trong/sau 24h > 180/105 · Tái thông thành công: TRÁNH < 140",
+      target: "Duy trì ≤ 180/105 mmHg và KHÔNG hạ HATT < 140 mmHg (24–72h)",
+      firstLine: "Nicardipine IV hoặc Labetalol IV (khi > 180/105)",
+      caution: "Class III (Có hại — Mức A): Sau tái tưới máu thành công tắc mạch lớn, hạ HATT < 140 mmHg trong 24–72 giờ đầu làm xấu kết cục chức năng.",
+      evaluate(sys, dia, map) {
+        if (sys > 180 || dia > 105) {
+          return {
+            severity: "danger",
+            actionTitle: "Vượt ngưỡng sau EVT — Hạ thận trọng về 140 – 180 / < 105",
+            numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) → Hạ về ≤ 180/105 mmHg nhưng KHÔNG để HATT < 140 mmHg.`,
+          };
+        }
+        if (sys < 140) {
+          return {
+            severity: "warning",
+            actionTitle: "CẢNH BÁO: HATT < 140 mmHg sau tái tưới máu thành công!",
+            numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) → Tránh hạ áp thêm; xem xét nâng/duy trì tưới máu não (Class III: <140 có hại trong 24–72h).`,
+          };
+        }
+        return {
+          severity: "normal",
+          actionTitle: "Đang trong vùng an toàn sau lấy huyết khối (140 – 180 mmHg)",
+          numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) → Tiếp tục duy trì 140 – 180 / ≤ 105 mmHg.`,
+        };
+      },
+    },
+    {
+      id: "aortic_dissection",
+      group: "THA Cấp cứu (Bảng 16.1–16.2)",
+      name: "Lóc tách động mạch chủ cấp",
+      threshold: "Mọi mức HATT ≥ 120 mmHg",
+      target: "HATT < 120 mmHg (100–120) & Nhịp tim < 60 l/p ngay lập tức",
+      firstLine: "Esmolol IV (hoặc Labetalol IV) TRƯỚC để kiểm soát nhịp tim, phối hợp Nicardipine IV nếu cần",
+      caution: "Kiểm soát nhịp tim trước khi dùng thuốc giãn mạch; tránh Hydralazine.",
+      evaluate(sys, dia, map) {
+        if (sys >= 120) {
+          return {
+            severity: "danger",
+            actionTitle: "Hạ khẩn cấp HATT < 120 mmHg & Mạch < 60 l/p",
+            numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) → Giảm ngay xuống HATT 100 – 120 mmHg (giảm ~${sys - 120} mmHg).`,
+          };
+        }
+        return {
+          severity: "normal",
+          actionTitle: "HATT đạt mục tiêu < 120 mmHg — Kiểm tra mạch < 60 l/p",
+          numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) → Duy trì HATT 100–120 mmHg và kiểm soát đau, nhịp tim < 60 l/p.`,
+        };
+      },
+    },
+    {
+      id: "ape_hf",
+      group: "THA Cấp cứu (Bảng 16.1–16.2)",
+      name: "Phù phổi cấp / Suy tim cấp mất bù",
+      threshold: "HATT ≥ 140 mmHg kèm phù phổi cấp",
+      target: "Hạ ngay HATT < 140 mmHg",
+      firstLine: "Nitroglycerine IV (5 µg/phút, tăng 5 µg/phút mỗi 3–5p, tối đa 200 µg/phút) + Lợi tiểu quai IV",
+      caution: "Không dùng chẹn beta (Esmolol/Labetalol) trong suy tim cấp mất bù.",
+      evaluate(sys, dia, map) {
+        if (sys >= 140) {
+          return {
+            severity: "danger",
+            actionTitle: "Hạ ngay HATT < 140 mmHg bằng Nitroglycerine + Lợi tiểu quai",
+            numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) → Đưa HATT xuống < 140 mmHg (giảm ít nhất ${sys - 139} mmHg).`,
+          };
+        }
+        return {
+          severity: "normal",
+          actionTitle: "HATT < 140 mmHg — Theo dõi sát huyết động & đáp ứng lợi tiểu",
+          numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) → Tránh tụt HA gây giảm tưới máu thận/vành.`,
+        };
+      },
+    },
+    {
+      id: "acs",
+      group: "THA Cấp cứu (Bảng 16.1–16.2)",
+      name: "Hội chứng mạch vành cấp (ACS)",
+      threshold: "HATT ≥ 140 mmHg kèm đau ngực / NMCT",
+      target: "HATT < 140 mmHg (tránh HATTr < 60 mmHg)",
+      firstLine: "Nitroglycerine IV hoặc Labetalol / Esmolol IV (nếu không suy tim mất bù/nhịp chậm)",
+      caution: "Tránh Hydralazine (nguy cơ cướp máu mạch vành) và tránh hạ HATTr < 60 mmHg.",
+      evaluate(sys, dia, map) {
+        if (sys >= 140) {
+          return {
+            severity: "danger",
+            actionTitle: "Hạ ngay HATT < 140 mmHg (giữ HATTr ≥ 60 mmHg)",
+            numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) → Đưa HATT < 140 mmHg bằng Nitroglycerine / Chẹn beta IV.`,
+          };
+        }
+        return {
+          severity: "normal",
+          actionTitle: "HATT < 140 mmHg — Chú ý không để HATTr < 60 mmHg",
+          numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) → Duy trì tưới máu mạch vành tối ưu.`,
+        };
+      },
+    },
+    {
+      id: "htn_enceph",
+      group: "THA Cấp cứu (Bảng 16.1–16.2)",
+      name: "Bệnh não THA / THA ác tính / PRES",
+      threshold: "HA > 180/120 mmHg kèm tổn thương cơ quan đích cấp",
+      target: "Giảm MAP 20 – 25% trong giờ đầu (không quá 25%)",
+      firstLine: "Labetalol IV hoặc Nicardipine IV (5 → 15 mg/giờ)",
+      caution: "Hạ quá nhanh > 25% MAP trong giờ đầu gây thiếu máu não, mạch vành hoặc thận cấp. Sau giờ đầu đưa dần về ~160/100 trong 2–6 giờ.",
+      evaluate(sys, dia, map) {
+        const map20 = Math.round(map * 0.8);
+        const map25 = Math.round(map * 0.75);
+        return {
+          severity: sys > 180 || dia > 120 ? "danger" : "warning",
+          actionTitle: "Hạ MAP 20–25% trong giờ đầu (KHÔNG quá 25%)",
+          numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) → Mục tiêu giờ đầu: MAP ${map25} – ${map20} mmHg (tránh thấp hơn ${map25} mmHg).`,
+        };
+      },
+    },
+    {
+      id: "preeclampsia",
+      group: "THA Cấp cứu (Bảng 16.1–16.2)",
+      name: "Tiền sản giật nặng / Sản giật",
+      threshold: "HA ≥ 160/110 mmHg ở thai phụ",
+      target: "HATT < 160 và HATTr < 105 mmHg ngay lập tức",
+      firstLine: "Labetalol IV, Hydralazine IV (10–20 mg chậm) hoặc Nicardipine IV (+ MgSO4)",
+      caution: "Chống chỉ định tuyệt đối ACEi, ARB, Nitroprusside trong thai kỳ.",
+      evaluate(sys, dia, map) {
+        if (sys >= 160 || dia >= 110) {
+          return {
+            severity: "danger",
+            actionTitle: "Cần hạ HA ngay < 160/105 mmHg + dự phòng co giật MgSO4",
+            numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) → Đưa nhanh về < 160/105 mmHg, duy trì tưới máu rau thai.`,
+          };
+        }
+        return {
+          severity: "normal",
+          actionTitle: "Đạt mục tiêu < 160/105 mmHg — Tiếp tục theo dõi sát mẹ & thai",
+          numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) → Theo dõi protein niệu, tiểu cầu, men gan và dấu hiệu tiền sản giật.`,
+        };
+      },
+    },
+    {
+      id: "severe_asymptomatic",
+      group: "THA Cấp cứu (Bảng 16.1–16.2)",
+      name: "THA nặng (>180/120) KHÔNG tổn thương cơ quan đích cấp",
+      threshold: "HA > 180/120 mmHg, KHÔNG có triệu chứng/TTCQĐ cấp",
+      target: "KHÔNG hạ áp cấp cứu bằng thuốc IV; hạ từ từ bằng thuốc uống trong 24–48 giờ",
+      firstLine: "Thuốc hạ áp ĐƯỜNG UỐNG (tái sử dụng / tăng liều / phối hợp phác đồ nền)",
+      caution: "Cho BN nghỉ ngơi yên tĩnh 30 phút rồi đo lại HA. Hạ áp quá nhanh bằng thuốc IV hoặc Nifedipine nhỏ dưới lưỡi có thể gây thiếu máu não/tim cấp.",
+      evaluate(sys, dia, map) {
+        const safeMapMin = Math.round(map * 0.75);
+        return {
+          severity: sys > 180 || dia > 120 ? "warning" : "normal",
+          actionTitle: "KHÔNG dùng thuốc tĩnh mạch hạ áp nhanh!",
+          numericTarget: `Hiện tại ${sys}/${dia} (MAP ${map}) → Nghỉ 30p đo lại, chỉnh phác đồ uống hạ dần trong 24–48h (không hạ MAP đột ngột dưới ${safeMapMin} mmHg).`,
+        };
+      },
+    },
+  ];
+
+  function calculateHtnCrisisGuidance(sysVal, diaVal, scenarioId) {
+    const s = Number(sysVal);
+    const d = Number(diaVal);
+    const scenario = HTN_CRISIS_SCENARIOS.find((x) => x.id === scenarioId) || HTN_CRISIS_SCENARIOS[0];
+    if (!s || !d || s < 40 || d < 20) return null;
+    const map = Math.round((s + 2 * d) / 3);
+    const evalOut = scenario.evaluate(s, d, map);
+    return {
+      sys: s,
+      dia: d,
+      map,
+      scenario,
+      severity: evalOut.severity,
+      actionTitle: evalOut.actionTitle,
+      numericTarget: evalOut.numericTarget,
+    };
+  }
 
   /**
    * CKD-EPI 2021 (Race-free) eGFR calculation
@@ -431,6 +1024,8 @@
 
   global.DiBuongScores = {
     CHECKLIST_SCORES,
+    HTN_CRISIS_SCENARIOS,
+    calculateHtnCrisisGuidance,
     calculateEgfrCkdEpi2021,
     calculateBmi,
   };

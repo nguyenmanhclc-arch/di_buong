@@ -74,6 +74,169 @@
   }
 
   /**
+   * Blood Pressure Classification per VSH/VNHA 2026 (Bảng 3.2 & Phần XVI)
+   */
+  function classifyBpVnha2026(sys, dia) {
+    const s = Number(sys);
+    const d = Number(dia);
+    const map = s > 0 && d > 0 ? Math.round((s + 2 * d) / 3) : null;
+    const isIsolatedSystolic = s >= 140 && d < 90;
+
+    if (s < 90 || d < 60) {
+      return {
+        code: "low",
+        label: "Hạ huyết áp",
+        shortLabel: "Hạ HA",
+        severity: "danger",
+        isIsolatedSystolic: false,
+        map,
+      };
+    }
+    if (s > 180 || d > 120) {
+      return {
+        code: "severe",
+        label: "THA nặng (>180/120)",
+        shortLabel: "THA nặng",
+        severity: "danger",
+        isIsolatedSystolic,
+        map,
+      };
+    }
+    if (s >= 160 || d >= 100) {
+      return {
+        code: "grade2",
+        label: isIsolatedSystolic ? "THA độ 2 (tâm thu đơn độc)" : "THA độ 2",
+        shortLabel: "THA độ 2",
+        severity: "danger",
+        isIsolatedSystolic,
+        map,
+      };
+    }
+    if (s >= 140 || d >= 90) {
+      return {
+        code: "grade1",
+        label: isIsolatedSystolic ? "THA độ 1 (tâm thu đơn độc)" : "THA độ 1",
+        shortLabel: "THA độ 1",
+        severity: "warning",
+        isIsolatedSystolic,
+        map,
+      };
+    }
+    if (s >= 130 || d >= 80) {
+      return {
+        code: "prehtn",
+        label: "Tiền THA",
+        shortLabel: "Tiền THA",
+        severity: "normal",
+        isIsolatedSystolic: false,
+        map,
+      };
+    }
+    if (s >= 120 && d < 80) {
+      return {
+        code: "high_normal",
+        label: "HA bình thường cao",
+        shortLabel: "HA BT cao",
+        severity: "normal",
+        isIsolatedSystolic: false,
+        map,
+      };
+    }
+    return {
+      code: "normal",
+      label: "HA bình thường",
+      shortLabel: "Bình thường",
+      severity: "normal",
+      isIsolatedSystolic: false,
+      map,
+    };
+  }
+
+  /**
+   * Individualized BP Target per VSH/VNHA 2026 (Bảng 10.2, 12.2, 12.13, Hình 15.1)
+   */
+  function getPatientBpTargetVnha2026(patient, scoreLogs) {
+    if (!patient) {
+      return {
+        contextKey: "general",
+        contextTag: "Dân số chung",
+        targetShort: "<130/80 mmHg",
+        targetDetail: "Mục tiêu chung VSH/VNHA 2026: <130/80 mmHg (có thể <120/80 nếu dung nạp tốt).",
+      };
+    }
+    const diagText = `${patient.diagnosis || ""} ${patient.secondaryDiagnosis || ""} ${patient.notes || ""}`.toLowerCase();
+    const age = patient.birthYear ? new Date().getFullYear() - Number(patient.birthYear) : null;
+
+    // Check latest saved CFS score (Hình 15.1)
+    let latestCfs = null;
+    if (Array.isArray(scoreLogs) && patient.id) {
+      const cfsLogs = scoreLogs
+        .filter((x) => x.patientId === patient.id && x.scoreId === "cfs_2026")
+        .slice()
+        .sort((a, b) => `${b.date}T${b.time || "00:00"}_${b.createdAt || ""}`.localeCompare(`${a.date}T${a.time || "00:00"}_${a.createdAt || ""}`));
+      if (cfsLogs.length > 0) {
+        const m = String(cfsLogs[0].scoreDisplay || "").match(/(\d+)/);
+        if (m) latestCfs = Number(m[1]);
+      }
+    }
+
+    if (/(xuất huyết não|chảy máu não|\bxhn\b|xuất huyết dưới nhện|chảy máu dưới nhện)/i.test(diagText)) {
+      return {
+        contextKey: "ich",
+        contextTag: "XHN cấp",
+        targetShort: "130 – <140 mmHg",
+        targetDetail: "XHN cấp (VSH/VNHA 2026): HATT 150–220 hạ sớm & êm dịu về 130–<140 mmHg ≥7 ngày; nếu >220 hạ thận trọng 160–180, tránh <130.",
+      };
+    }
+    if (/(nhồi máu não|\bnmn\b|đột quỵ thiếu máu|thiếu máu não cấp|nhồi máu ổ khuyết)/i.test(diagText)) {
+      return {
+        contextKey: "ais",
+        contextTag: "NMN cấp / Đột quỵ",
+        targetShort: "<185/110 (rTPA) · <220/120 (KTT)",
+        targetDetail: "NMN cấp (VSH/VNHA 2026): trước rTPA <185/110 (24h sau <180/105); không tái thông chỉ hạ khi ≥220/120 (giảm ~15%/24h); sau lấy huyết khối tránh <140; ổn định/dự phòng <130/80.",
+      };
+    }
+    if (latestCfs != null && latestCfs >= 7) {
+      return {
+        contextKey: "frail_severe",
+        contextTag: `CFS ${latestCfs}`,
+        targetShort: "Cá thể hóa (<150/90)",
+        targetDetail: `Suy yếu nghiêm trọng (CFS ${latestCfs} — Hình 15.1 VNHA 2026): cá thể hóa mục tiêu HA, tránh hạ áp quá mức & hạ HA tư thế.`,
+      };
+    }
+    if (latestCfs != null && latestCfs >= 5) {
+      return {
+        contextKey: "frail_mod",
+        contextTag: `CFS ${latestCfs}`,
+        targetShort: "<140/90 mmHg",
+        targetDetail: `Suy yếu nhẹ–trung bình (CFS ${latestCfs} — Hình 15.1 VNHA 2026): mục tiêu <140/90 mmHg tùy dung nạp, theo dõi hạ HA tư thế.`,
+      };
+    }
+    if (age != null && age >= 80) {
+      return {
+        contextKey: "elderly80",
+        contextTag: `${age}t`,
+        targetShort: "<140/90 (<130/80 nếu dung nạp)",
+        targetDetail: "Người ≥80 tuổi không suy yếu (Bảng 10.2 VNHA 2026): mục tiêu <140/90 mmHg, có thể <130/80 nếu dung nạp; nên đánh giá thêm CFS.",
+      };
+    }
+    if (/(đái tháo đường|tiểu đường|\bđtđ\b|bệnh thận mạn|suy thận|\bbtm\b|\bckd\b|mạch vành|nhồi máu cơ tim|suy tim|đột quỵ|\btia\b)/i.test(diagText)) {
+      return {
+        contextKey: "high_risk_comorbid",
+        contextTag: "Nguy cơ cao",
+        targetShort: "<130/80 mmHg",
+        targetDetail: "Bệnh đồng mắc nguy cơ cao (ĐTĐ/BTM/BMV/Suy tim/Đột quỵ — VNHA 2026): khởi trị từ ≥130/80, mục tiêu <130/80 mmHg (tránh HATTr <60 nếu BMV chưa tái thông).",
+      };
+    }
+    return {
+      contextKey: "general",
+      contextTag: "Chuẩn VNHA 2026",
+      targetShort: "<130/80 mmHg",
+      targetDetail: "Dân số chung <80 tuổi (Bảng 10.2 VNHA 2026): mục tiêu <130/80 mmHg (có thể <120/80 nếu dung nạp tốt).",
+    };
+  }
+
+  /**
    * Evaluate Blood Pressure, Heart Rate, Respiratory Rate, SpO2 & Temperature
    */
   function evaluateVitals(sys, dia, hr, rr, spo2, temp) {
@@ -91,21 +254,13 @@
       else if (level === "warning" && severity === "normal") severity = "warning";
     };
 
-    if (s >= 180 || d >= 120) {
-      alerts.push("Cơn tăng HA nguy hiểm");
-      upgrade("danger");
-    } else if (s >= 160 || d >= 100) {
-      alerts.push("Tăng HA độ 2");
-      upgrade("danger");
-    } else if (s >= 140 || d >= 90) {
-      alerts.push("Tăng HA độ 1");
-      upgrade("warning");
-    } else if (s < 90 || d < 60) {
-      alerts.push("Huyết áp thấp / tụt HA");
-      upgrade("danger");
-    } else if (s >= 130 || d >= 85) {
-      // HA bình thường cao (130-139 / 85-89): vẫn trong ngưỡng bình thường, không tính là chỉ số bất thường
-      alerts.push("HA bình thường cao");
+    const bpClass = classifyBpVnha2026(s, d);
+    if (bpClass.severity === "danger" || bpClass.severity === "warning") {
+      alerts.push(bpClass.label);
+      upgrade(bpClass.severity);
+    } else if (bpClass.code === "prehtn") {
+      // Tiền THA (130-139 / 80-89 theo Bảng 3.2 VNHA 2026): giữ severity="normal" để không gây nhiễu danh sách Chỉ số bất thường
+      alerts.push("Tiền THA");
     }
 
     if (h > 120) {
@@ -163,6 +318,7 @@
       severity,
       label,
       alerts,
+      bpClass,
       isAbnormal: severity !== "normal",
     };
   }
@@ -1003,6 +1159,8 @@
     addDaysISO,
     diffDaysISO,
     guessSession,
+    classifyBpVnha2026,
+    getPatientBpTargetVnha2026,
     evaluateVitals,
     toMmolL,
     evaluateGlucose,
