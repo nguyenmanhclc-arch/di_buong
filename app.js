@@ -412,6 +412,15 @@
     return false;
   }
 
+  function sortMedEventsForDisplay(a, b) {
+    const hisA = isMedEventHisEntered(a) ? 1 : 0;
+    const hisB = isMedEventHisEntered(b) ? 1 : 0;
+    if (hisA !== hisB) return hisA - hisB;
+    const timeCmp = String(b.time || "").localeCompare(String(a.time || ""));
+    if (timeCmp !== 0) return timeCmp;
+    return String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
+  }
+
   function medHisCheckBadgeHtml(isDone, evId) {
     const checkSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
     if (isDone) {
@@ -671,24 +680,90 @@
             ? "status-warning"
             : "status-normal";
         const detailLine = status.hasAssessment
-          ? `${S.formatDateVN(status.latest.date)} · <strong>${status.latest.score}đ</strong> (${status.evalInfo.shortLevel}, chu kỳ ${status.evalInfo.intervalDays}N)`
-          : `Chưa có đánh giá dinh dưỡng`;
+          ? `${S.formatDateVN(status.latest.date)} · <strong>${status.latest.score}đ</strong> (${status.evalInfo.intervalDays}N)`
+          : `Chưa có đánh giá`;
 
         const rb = formatRoomBedCompact(patient);
         return `
-          <div class="priority-item ${itemCls}" style="cursor:default;">
-            <div style="cursor:pointer;flex:1;min-width:0;" data-open-patient="${esc(patient.id)}">
-              <div class="priority-name">${esc(patient.name)} ${rb ? `<span class="bed-pill bed-pill-inline">${esc(rb)}</span>` : ""}</div>
-              <div class="priority-meta">${detailLine}</div>
+          <div class="nut-card ${itemCls}">
+            <div class="nut-card-top">
+              <div class="nut-card-who" data-open-patient="${esc(patient.id)}">
+                <strong class="nut-card-name">${esc(patient.name)}</strong>
+                ${rb ? `<span class="bed-pill bed-pill-inline">${esc(rb)}</span>` : ""}
+              </div>
+              <button class="btn btn-xs btn-act-nutrition" data-quick-nutrition="${esc(patient.id)}">Đánh giá</button>
             </div>
-            <div class="vitals-inline">
+            <div class="nut-card-bottom">
+              <span class="nut-card-meta">${detailLine}</span>
               ${nutritionBadgeHtml(status)}
-              <button class="btn btn-xs btn-secondary" data-quick-nutrition="${esc(patient.id)}">Đánh giá</button>
             </div>
           </div>
         `;
       })
       .join("");
+  }
+
+  // Tính điểm độ nặng lâm sàng để xếp bệnh nhân bất thường nhất lên đầu
+  function computeClinicalAcuityScore(latest, evalRes, latestGl, evalGl) {
+    let score = 0;
+    if (latest && evalRes && evalRes.isAbnormal) {
+      const s = Number(latest.sys);
+      const d = Number(latest.dia);
+      const h = Number(latest.hr);
+      const r = latest.rr != null && latest.rr !== "" ? Number(latest.rr) : null;
+      const sp = latest.spo2 != null && latest.spo2 !== "" ? Number(latest.spo2) : null;
+      const t = latest.temp != null && latest.temp !== "" ? Number(latest.temp) : null;
+
+      // Huyết áp
+      if (s < 90 || d < 60) {
+        score += 950 + Math.max(0, 90 - s) * 10 + Math.max(0, 60 - d) * 10;
+      } else if (s >= 180 || d >= 110) {
+        score += 900 + Math.max(0, s - 180) * 5 + Math.max(0, d - 110) * 5;
+      } else if (s >= 160 || d >= 100) {
+        score += 700 + Math.max(0, s - 160) * 4 + Math.max(0, d - 100) * 4;
+      } else if (s >= 140 || d >= 90) {
+        score += 260 + Math.max(0, s - 140) * 3 + Math.max(0, d - 90) * 3;
+      } else if (s >= 130 || d >= 85) {
+        score += 120 + Math.max(0, s - 130) * 3 + Math.max(0, d - 85) * 3;
+      }
+
+      // SpO2
+      if (sp != null && !isNaN(sp) && sp > 0) {
+        if (sp < 90) score += 1000 + (90 - sp) * 20;
+        else if (sp < 95) score += 420 + (95 - sp) * 15;
+      }
+
+      // Nhịp thở
+      if (r != null && !isNaN(r) && r > 0) {
+        if (r < 12) score += 820 + (12 - r) * 20;
+        else if (r >= 25) score += 820 + (r - 25) * 15;
+        else if (r > 20) score += 360 + (r - 20) * 12;
+      }
+
+      // Nhịp tim
+      if (h > 120) score += 780 + (h - 120) * 5;
+      else if (h < 50) score += 780 + (50 - h) * 10;
+      else if (h > 100) score += 320 + (h - 100) * 4;
+      else if (h < 60) score += 320 + (60 - h) * 6;
+
+      // Nhiệt độ
+      if (t != null && !isNaN(t) && t > 0) {
+        if (t >= 38.5) score += 660 + (t - 38.5) * 40;
+        else if (t < 35.5) score += 660 + (35.5 - t) * 40;
+        else if (t >= 37.5) score += 220 + (t - 37.5) * 30;
+      }
+    }
+
+    if (latestGl && evalGl && evalGl.isAbnormal) {
+      const m = Number(evalGl.mmol);
+      if (m < 3.0) score += 980 + (3.0 - m) * 50;
+      else if (m < 3.9) score += 860 + (3.9 - m) * 40;
+      else if (m >= 16.7) score += 750 + (m - 16.7) * 15;
+      else if (m >= 14.0) score += 620 + (m - 14.0) * 15;
+      else if (m > 10.0) score += 180 + (m - 10.0) * 10;
+    }
+
+    return Math.round(score);
   }
 
   // VIEW 1: DASHBOARD
@@ -708,22 +783,20 @@
       const nutStatus = S.getPatientNutritionStatus(state.db.nutritionLogs, p.id, today);
 
       const measuredToday = hasVitalOnDate(p.id, today);
+      const isAbnormal = Boolean((evalRes && evalRes.isAbnormal) || (evalGl && evalGl.isAbnormal));
       if (measuredToday) measuredTodayCount++;
-      if ((evalRes && evalRes.isAbnormal) || (evalGl && evalGl.isAbnormal)) abnormalCount++;
+      if (isAbnormal) abnormalCount++;
       if (nutStatus.needsAction) nutritionDueCount++;
 
-      let score = 0;
-      if ((evalRes && evalRes.severity === "danger") || (evalGl && evalGl.severity === "danger")) score = 3;
-      else if ((evalRes && evalRes.severity === "warning") || (evalGl && evalGl.severity === "warning")) score = 2;
-      else if (!measuredToday) score = 1;
+      const score = isAbnormal ? computeClinicalAcuityScore(latest, evalRes, latestGl, evalGl) : 0;
 
-      return { patient: p, latest, evalRes, latestGl, evalGl, measuredToday, score };
+      return { patient: p, latest, evalRes, latestGl, evalGl, measuredToday, isAbnormal, score };
     });
 
     const todayMeds = state.db.medEvents
       .filter((e) => e.date === today)
       .slice()
-      .sort((a, b) => (b.time || "").localeCompare(a.time || ""));
+      .sort(sortMedEventsForDisplay);
     const addedCount = todayMeds.filter((e) => e.action === "ADD").length;
     const withdrawnCount = todayMeds.filter((e) => e.action === "WITHDRAW").length;
 
@@ -768,19 +841,22 @@
     // Nutrition Reminders card
     renderNutritionReminderList($("dashboardNutritionReminders"), today, false);
 
-    // Priority Patients List
+    // Priority Patients List — CHỈ hiển thị bệnh nhân bất thường, sắp xếp mức độ bất thường nặng nhất lên đầu
     const priorityEl = $("dashboardPriorityList");
     const dismissedMap = state.db.dismissedPriorityByDate || {};
     const dismissedTodayIds = new Set(Array.isArray(dismissedMap[today]) ? dismissedMap[today] : []);
-    const visiblePriority = enriched.filter((x) => !dismissedTodayIds.has(x.patient.id));
-    const hiddenPriorityCount = enriched.length - visiblePriority.length;
+    const abnormalOnly = enriched.filter((x) => x.isAbnormal);
+    const visiblePriority = abnormalOnly.filter((x) => !dismissedTodayIds.has(x.patient.id));
+    const hiddenPriorityCount = abnormalOnly.length - visiblePriority.length;
 
     if (enriched.length === 0) {
       priorityEl.innerHTML = `<div class="empty-state">Chưa có bệnh nhân nào. Nhấn <strong>“Thêm bệnh nhân”</strong> ở góc trên để bắt đầu.</div>`;
+    } else if (abnormalOnly.length === 0) {
+      priorityEl.innerHTML = `<div class="empty-state" style="color:var(--success);border-color:#bce2cc;background:#f4fbf7;">Hiện không có bệnh nhân nào có chỉ số bất thường — tất cả bệnh nhân đều đang ổn định.</div>`;
     } else if (visiblePriority.length === 0) {
       priorityEl.innerHTML = `
         <div class="empty-state">
-          Đã xử lý / ẩn toàn bộ bệnh nhân cần lưu ý hôm nay.
+          Đã xử lý / ẩn toàn bộ ${hiddenPriorityCount} bệnh nhân bất thường hôm nay.
           <div style="margin-top:8px;">
             <button type="button" class="btn btn-xs btn-outline" data-restore-priority-today>Hiện lại ${hiddenPriorityCount} bệnh nhân</button>
           </div>
@@ -790,28 +866,39 @@
       visiblePriority.sort((a, b) => b.score - a.score || a.patient.name.localeCompare(b.patient.name, "vi"));
       const restoreBarHtml =
         hiddenPriorityCount > 0
-          ? `<div class="dash-restore-bar"><span>Đã xóa khỏi mục lưu ý hôm nay: ${hiddenPriorityCount} BN</span><button type="button" class="btn-link-inline" data-restore-priority-today>Hiện lại</button></div>`
+          ? `<div class="dash-restore-bar"><span>Đã ẩn khỏi mục lưu ý hôm nay: ${hiddenPriorityCount} BN</span><button type="button" class="btn-link-inline" data-restore-priority-today>Hiện lại</button></div>`
           : "";
       priorityEl.innerHTML =
         visiblePriority
-          .map(({ patient, latest, evalRes, latestGl, evalGl, measuredToday }) => {
+          .map(({ patient, latest, evalRes, latestGl, evalGl }) => {
             const worstSev =
               (evalRes && evalRes.severity === "danger") || (evalGl && evalGl.severity === "danger")
                 ? "danger"
-                : (evalRes && evalRes.severity === "warning") || (evalGl && evalGl.severity === "warning")
-                ? "warning"
-                : "normal";
+                : "warning";
+            const extraBadges = [];
+            if (latest) {
+              if (latest.spo2 != null && latest.spo2 !== "" && Number(latest.spo2) < 95) {
+                extraBadges.push(`<span class="badge ${Number(latest.spo2) < 90 ? "badge-danger" : "badge-warning"}">SpO2 ${latest.spo2}%</span>`);
+              }
+              if (latest.temp != null && latest.temp !== "" && (Number(latest.temp) >= 37.5 || Number(latest.temp) < 35.5)) {
+                extraBadges.push(`<span class="badge ${Number(latest.temp) >= 38.5 || Number(latest.temp) < 35.5 ? "badge-danger" : "badge-warning"}">t° ${latest.temp}°C</span>`);
+              }
+              if (latest.rr != null && latest.rr !== "" && (Number(latest.rr) > 20 || Number(latest.rr) < 12)) {
+                extraBadges.push(`<span class="badge ${Number(latest.rr) >= 25 || Number(latest.rr) < 12 ? "badge-danger" : "badge-warning"}">NT ${latest.rr}</span>`);
+              }
+            }
             const vitalsHtml = latest
               ? `<span class="badge badge-neutral">HA ${latest.sys}/${latest.dia}</span>
                  <span class="badge badge-neutral">Mạch ${latest.hr}</span>
-                 ${severityBadgeHtml(evalRes)}`
-              : `<span class="badge badge-neutral">Chưa đo HA</span>`;
-            const glHtml = latestGl
-              ? `<span class="badge ${evalGl.severity === "danger" ? "badge-danger" : evalGl.severity === "warning" ? "badge-warning" : "badge-purple"}">ĐM ${evalGl.mmol} mmol/L</span>`
+                 ${extraBadges.join("")}
+                 ${evalRes && evalRes.isAbnormal ? severityBadgeHtml(evalRes) : ""}`
               : "";
-            const unmeasuredTag = !measuredToday && latest
-              ? `<span class="badge badge-info">Chưa đo HA hôm nay</span>`
-              : "";
+            const glHtml =
+              latestGl && evalGl && evalGl.isAbnormal
+                ? `<span class="badge ${evalGl.severity === "danger" ? "badge-danger" : "badge-warning"}">ĐM ${evalGl.mmol} mmol/L · ${esc(evalGl.label)}</span>`
+                : latestGl
+                ? `<span class="badge badge-purple">ĐM ${evalGl.mmol} mmol/L</span>`
+                : "";
 
             const rb = formatRoomBedCompact(patient);
             return `
@@ -821,7 +908,6 @@
                   <div class="priority-meta">${esc(patient.diagnosis || "Chưa ghi chẩn đoán chính")}</div>
                 </div>
                 <div class="vitals-inline">
-                  ${unmeasuredTag}
                   ${vitalsHtml}
                   ${glHtml}
                   <button type="button" class="inout-del-btn" data-dismiss-priority="${esc(patient.id)}" title="Xóa khỏi mục cần lưu ý hôm nay (giữ nguyên bệnh nhân trong buồng)" aria-label="Xóa khỏi cần lưu ý hôm nay">×</button>
@@ -1415,7 +1501,10 @@
                 <div class="med-meta">${S.formatDateVN(ev.date)} ${ev.time || ""}${ev.reason ? ` · <strong>Lý do:</strong> ${esc(ev.reason)}` : ""}</div>
                 ${ev.note ? `<div class="med-meta">Ghi chú: ${esc(ev.note)}</div>` : ""}
               </div>
-              <button class="icon-btn" title="Xóa bản ghi thuốc này" data-delete-med-event="${esc(ev.id)}">✕</button>
+              <div class="row-inline-actions">
+                <button type="button" class="btn btn-xs btn-outline" data-edit-med-event="${esc(ev.id)}" title="Sửa bản ghi thuốc này">Sửa</button>
+                <button class="icon-btn" title="Xóa bản ghi thuốc này" data-delete-med-event="${esc(ev.id)}">✕</button>
+              </div>
             </div>
           `;
         })
@@ -1440,7 +1529,10 @@
               <td>${txBadgeHtml(g)}</td>
               <td>${esc(g.note || "—")}</td>
               <td class="col-actions">
-                <button class="icon-btn" title="Xóa kết quả đường máu này" data-delete-glucose="${esc(g.id)}">✕</button>
+                <div class="row-inline-actions">
+                  <button type="button" class="btn btn-xs btn-outline" data-edit-glucose="${esc(g.id)}" title="Sửa kết quả đường máu này">Sửa</button>
+                  <button class="icon-btn" title="Xóa kết quả đường máu này" data-delete-glucose="${esc(g.id)}">✕</button>
+                </div>
               </td>
             </tr>
           `;
@@ -1468,7 +1560,10 @@
               <td>${severityBadgeHtml(ev)}</td>
               <td>${esc(v.note || "—")}</td>
               <td class="col-actions">
-                <button class="icon-btn" title="Xóa lần đo này" data-delete-vital="${esc(v.id)}">✕</button>
+                <div class="row-inline-actions">
+                  <button type="button" class="btn btn-xs btn-outline" data-edit-vital="${esc(v.id)}" title="Sửa lần đo sinh hiệu này">Sửa</button>
+                  <button class="icon-btn" title="Xóa lần đo này" data-delete-vital="${esc(v.id)}">✕</button>
+                </div>
               </td>
             </tr>
           `;
@@ -2110,6 +2205,66 @@
       dcHint.classList.add("hidden");
       clearDcBtn.classList.add("hidden");
     }
+    refreshRoundHistorySwitcher(pt.id, $("roundEditIdInput").value || "");
+  }
+
+  function refreshRoundHistorySwitcher(patientId, editingRoundId) {
+    const bar = $("roundHistorySwitchBar");
+    const sel = $("roundHistorySwitchSelect");
+    const newBtn = $("btnRoundSwitchNew");
+    if (!bar || !sel) return;
+
+    const ptRounds = (state.db.roundLogs || [])
+      .filter((r) => r.patientId === patientId)
+      .slice()
+      .sort((a, b) => `${b.date}T${b.time || "00:00"}_${b.createdAt || ""}`.localeCompare(`${a.date}T${a.time || "00:00"}_${a.createdAt || ""}`));
+
+    if (ptRounds.length === 0) {
+      bar.classList.add("hidden");
+      sel.innerHTML = "";
+      return;
+    }
+
+    bar.classList.remove("hidden");
+    const opts = [
+      `<option value="">-- Chọn lượt đi buồng trước đây để sửa (${ptRounds.length} lượt) --</option>`,
+      ...ptRounds.map((r) => {
+        const tags = [];
+        if (r.addedMeds && r.addedMeds.length) tags.push(`+${r.addedMeds.length} thuốc`);
+        if (r.removedMeds && r.removedMeds.length) tags.push(`-${r.removedMeds.length} thuốc`);
+        if (r.labs && String(r.labs).trim()) tags.push("XN-CLS");
+        if (r.consult && String(r.consult).trim()) tags.push("Hội chẩn");
+        if (roundHasClinicalNote(r)) tags.push("Diễn biến");
+        if (r.dischargePlan && r.dischargePlan.planned) tags.push("KH ra viện");
+        const desc = tags.length ? tags.join(", ") : "DHST";
+        return `<option value="${esc(r.id)}">${S.formatDateVN(r.date)} ${esc(r.time || "")} — ${esc(desc)}${r.hisEntered ? " ✓" : ""}</option>`;
+      }),
+    ];
+    sel.innerHTML = opts.join("");
+    sel.value = editingRoundId || "";
+    if (newBtn) newBtn.classList.toggle("hidden", !editingRoundId);
+  }
+
+  function openEditLatestRoundOrVitals(patientId) {
+    const pid = patientId || state.selectedPatientId;
+    if (!pid) return;
+    const ptRounds = (state.db.roundLogs || [])
+      .filter((r) => r.patientId === pid)
+      .slice()
+      .sort((a, b) => `${b.date}T${b.time || "00:00"}_${b.createdAt || ""}`.localeCompare(`${a.date}T${a.time || "00:00"}_${a.createdAt || ""}`));
+
+    if (ptRounds.length > 0) {
+      openRoundModalForEdit(ptRounds[0].id);
+      return;
+    }
+    const latestVital = getLatestVital(pid);
+    if (latestVital) {
+      openVitalsModalForEdit(latestVital.id);
+      showToast("Bệnh nhân chưa có phiếu đi buồng — đang mở sửa lần đo DHST gần nhất.");
+      return;
+    }
+    showToast("Bệnh nhân chưa có dữ liệu đi buồng trước đây — mở phiếu đi buồng mới.");
+    openRoundModal(pid);
   }
 
   function resetRoundFormFields(patientId) {
@@ -2551,7 +2706,7 @@
     const dayMeds = state.db.medEvents
       .filter((e) => e.date === dateStr)
       .slice()
-      .sort((a, b) => (a.time || "").localeCompare(b.time || ""));
+      .sort(sortMedEventsForDisplay);
     const added = dayMeds.filter((e) => e.action === "ADD");
     const withdrawn = dayMeds.filter((e) => e.action === "WITHDRAW");
 
@@ -3134,6 +3289,9 @@
       openPatientModal(null);
       return;
     }
+    $("vitalsEditIdInput").value = "";
+    $("vitalsModalTitle").textContent = "Ghi nhận Sinh hiệu";
+    $("vitalsSubmitBtn").textContent = "Lưu chỉ số";
     const targetId = patientId || state.selectedPatientId || state.db.patients[0].id;
     populatePatientSelect($("vitalsPatientSelect"), targetId, false);
     const now = new Date();
@@ -3149,6 +3307,28 @@
     $("vitalsTempInput").value = "";
     $("vitalsNoteInput").value = "";
     $("vitalsLiveAlert").classList.add("hidden");
+    openModal("vitalsModal");
+    $("vitalsSysInput").focus();
+  }
+
+  function openVitalsModalForEdit(vitalId) {
+    const v = (state.db.vitals || []).find((x) => x.id === vitalId);
+    if (!v) return;
+    $("vitalsEditIdInput").value = v.id;
+    $("vitalsModalTitle").textContent = "Chỉnh sửa Sinh hiệu (DHST)";
+    $("vitalsSubmitBtn").textContent = "Lưu thay đổi";
+    populatePatientSelect($("vitalsPatientSelect"), v.patientId, false);
+    $("vitalsDateInput").value = v.date || S.formatDateISO(new Date());
+    $("vitalsTimeInput").value = v.time || "";
+    $("vitalsSessionSelect").value = v.session || S.guessSession(v.time);
+    $("vitalsSysInput").value = v.sys != null ? v.sys : "";
+    $("vitalsDiaInput").value = v.dia != null ? v.dia : "";
+    $("vitalsHrInput").value = v.hr != null ? v.hr : "";
+    $("vitalsRrInput").value = v.rr != null ? v.rr : "";
+    $("vitalsSpo2Input").value = v.spo2 != null ? v.spo2 : "";
+    $("vitalsTempInput").value = v.temp != null ? v.temp : "";
+    $("vitalsNoteInput").value = v.note || "";
+    updateVitalsLiveAlert();
     openModal("vitalsModal");
     $("vitalsSysInput").focus();
   }
@@ -3237,6 +3417,9 @@
       openPatientModal(null);
       return;
     }
+    $("glucoseEditIdInput").value = "";
+    $("glucoseModalTitle").textContent = "Đường máu mao mạch";
+    $("glucoseSubmitBtn").textContent = "Lưu kết quả đường huyết";
     const targetId = patientId || state.selectedPatientId || state.db.patients[0].id;
     populatePatientSelect($("glucosePatientSelect"), targetId, false);
     const now = new Date();
@@ -3252,6 +3435,27 @@
     setGlucoseSlot(defaultSlot);
     setGlucoseTxType("none");
 
+    openModal("glucoseModal");
+    $("glucoseValueInput").focus();
+  }
+
+  function openGlucoseModalForEdit(glucoseId) {
+    const g = (state.db.glucoseLogs || []).find((x) => x.id === glucoseId);
+    if (!g) return;
+    $("glucoseEditIdInput").value = g.id;
+    $("glucoseModalTitle").textContent = "Chỉnh sửa Đường máu mao mạch";
+    $("glucoseSubmitBtn").textContent = "Lưu thay đổi";
+    populatePatientSelect($("glucosePatientSelect"), g.patientId, false);
+    $("glucoseDateInput").value = g.date || S.formatDateISO(new Date());
+    setGlucoseSlot(g.slot || "Bất kỳ");
+    $("glucoseTimeInput").value = g.time || "";
+    const mmolVal = S.toMmolL(g.value, g.unit || "mmol/L");
+    $("glucoseValueInput").value = mmolVal;
+    $("glucoseUnitSelect").value = "mmol/L";
+    setGlucoseTxType(g.treatmentType || "none");
+    $("glucoseTxDetailInput").value = g.treatmentDetail || "";
+    $("glucoseNoteInput").value = g.note || "";
+    updateGlucoseLiveAlert();
     openModal("glucoseModal");
     $("glucoseValueInput").focus();
   }
@@ -3367,6 +3571,7 @@
       openPatientModal(null);
       return;
     }
+    $("medEditIdInput").value = "";
     const targetId = patientId || state.selectedPatientId || state.db.patients[0].id;
     populatePatientSelect($("medPatientSelect"), targetId, false);
     const now = new Date();
@@ -3383,6 +3588,28 @@
     openModal("medModal");
     if (!prefillDrugName) $("medNameInput").focus();
     else $("medReasonInput").focus();
+  }
+
+  function openMedModalForEdit(medEventId) {
+    const ev = (state.db.medEvents || []).find((m) => m.id === medEventId);
+    if (!ev) return;
+    $("medEditIdInput").value = ev.id;
+    populatePatientSelect($("medPatientSelect"), ev.patientId, false);
+    setMedModalMode(ev.action || "ADD", ev.medName);
+    $("medModalTitle").textContent = ev.action === "WITHDRAW" ? "Chỉnh sửa Thu hồi thuốc" : "Chỉnh sửa Thêm thuốc";
+    $("medSubmitBtn").textContent = "Lưu thay đổi";
+    $("medNameInput").value = ev.medName || "";
+    $("medDosageInput").value = ev.dosage || "";
+    const srcStr = String(ev.source || "");
+    $("medSourceTuTruc").checked = /tủ trực/i.test(srcStr);
+    $("medSourceLinh").checked = /lĩnh/i.test(srcStr);
+    $("medDateInput").value = ev.date || S.formatDateISO(new Date());
+    $("medTimeInput").value = ev.time || "";
+    $("medReasonInput").value = ev.reason || "";
+    $("medNoteInput").value = ev.note || "";
+    $("medAutoHandoverCheck").checked = false;
+    openModal("medModal");
+    $("medNameInput").focus();
   }
 
   function openDischargeModal(patientId) {
@@ -4469,6 +4696,7 @@
     });
 
     $("btnDetailStartRound").addEventListener("click", () => openRoundModal(state.selectedPatientId));
+    $("btnDetailEditRound").addEventListener("click", () => openEditLatestRoundOrVitals(state.selectedPatientId));
     $("btnPatientHistoryNewRound").addEventListener("click", () => openRoundModal(state.selectedPatientId));
     $("btnDetailAddVitals").addEventListener("click", () => openVitalsModal(state.selectedPatientId));
     $("btnDetailAddGlucose").addEventListener("click", () => openGlucoseModal(state.selectedPatientId));
@@ -4675,6 +4903,17 @@
 
     // Rounding Modal bindings
     $("roundPatientSelect").addEventListener("change", refreshRoundPatientContext);
+    $("roundHistorySwitchSelect").addEventListener("change", (e) => {
+      const targetId = e.target.value;
+      if (targetId) {
+        openRoundModalForEdit(targetId);
+      } else {
+        openRoundModal($("roundPatientSelect").value);
+      }
+    });
+    $("btnRoundSwitchNew").addEventListener("click", () => {
+      openRoundModal($("roundPatientSelect").value);
+    });
     $("btnRoundAddMedRow").addEventListener("click", () => addRoundAddedMedRow());
     $("btnRoundAddRemoveRow").addEventListener("click", () => addRoundRemovedMedRow());
     $("roundModal").addEventListener("click", (e) => {
@@ -4997,11 +5236,11 @@
 
     $("vitalsForm").addEventListener("submit", (e) => {
       e.preventDefault();
+      const editVitalId = $("vitalsEditIdInput").value;
       const rrVal = $("vitalsRrInput").value;
       const spo2Val = $("vitalsSpo2Input").value;
       const tempVal = $("vitalsTempInput").value;
-      const rec = {
-        id: S.generateId("vt"),
+      const fields = {
         patientId: $("vitalsPatientSelect").value,
         date: $("vitalsDateInput").value,
         time: $("vitalsTimeInput").value,
@@ -5014,12 +5253,37 @@
         temp: tempVal !== "" ? Number(tempVal) : null,
         note: $("vitalsNoteInput").value.trim(),
       };
-      state.db.vitals.push(rec);
+      if (editVitalId) {
+        const existing = (state.db.vitals || []).find((v) => v.id === editVitalId);
+        if (existing) {
+          Object.assign(existing, fields);
+          if (existing.roundId) {
+            const linkedRd = (state.db.roundLogs || []).find((r) => r.id === existing.roundId);
+            if (linkedRd) {
+              linkedRd.vitals = {
+                sys: fields.sys,
+                dia: fields.dia,
+                hr: fields.hr,
+                rr: fields.rr,
+                spo2: fields.spo2,
+                temp: fields.temp,
+                note: fields.note,
+              };
+            }
+          }
+        }
+      } else {
+        state.db.vitals.push(Object.assign({ id: S.generateId("vt") }, fields));
+      }
       state.db.meta.isSampleData = false;
       saveDb();
       closeModal("vitalsModal");
-      const ext = formatVitalsExtraInline(rec);
-      showToast(`Đã lưu sinh hiệu: HA ${rec.sys}/${rec.dia} · Mạch ${rec.hr}${ext ? ` · ${ext}` : ""}.`);
+      const ext = formatVitalsExtraInline(fields);
+      showToast(
+        editVitalId
+          ? `Đã cập nhật sinh hiệu: HA ${fields.sys}/${fields.dia} · Mạch ${fields.hr}${ext ? ` · ${ext}` : ""}.`
+          : `Đã lưu sinh hiệu: HA ${fields.sys}/${fields.dia} · Mạch ${fields.hr}${ext ? ` · ${ext}` : ""}.`
+      );
       renderAll();
     });
 
@@ -5039,10 +5303,10 @@
 
     $("glucoseForm").addEventListener("submit", (e) => {
       e.preventDefault();
+      const editGlId = $("glucoseEditIdInput").value;
       const value = Number($("glucoseValueInput").value);
       if (!value || value <= 0) return;
-      const rec = {
-        id: S.generateId("gl"),
+      const fields = {
         patientId: $("glucosePatientSelect").value,
         date: $("glucoseDateInput").value,
         time: $("glucoseTimeInput").value,
@@ -5054,12 +5318,17 @@
         note: $("glucoseNoteInput").value.trim(),
       };
       state.db.glucoseLogs = state.db.glucoseLogs || [];
-      state.db.glucoseLogs.push(rec);
+      if (editGlId) {
+        const existing = state.db.glucoseLogs.find((g) => g.id === editGlId);
+        if (existing) Object.assign(existing, fields);
+      } else {
+        state.db.glucoseLogs.push(Object.assign({ id: S.generateId("gl") }, fields));
+      }
       state.db.meta.isSampleData = false;
       saveDb();
       closeModal("glucoseModal");
-      const ev = S.evaluateGlucose(rec.value, rec.unit);
-      showToast(`Đã lưu đường huyết ${ev.mmol} mmol/L (${rec.slot}).`);
+      const ev = S.evaluateGlucose(fields.value, fields.unit);
+      showToast(editGlId ? `Đã cập nhật đường huyết ${ev.mmol} mmol/L (${fields.slot}).` : `Đã lưu đường huyết ${ev.mmol} mmol/L (${fields.slot}).`);
       renderAll();
     });
 
@@ -5139,8 +5408,8 @@
       const note = $("medNoteInput").value.trim();
       if (!medName || !patientId || !reason) return;
 
-      const ev = {
-        id: S.generateId("md"),
+      const editMedId = $("medEditIdInput").value;
+      const fields = {
         patientId,
         action,
         medName,
@@ -5150,11 +5419,15 @@
         time,
         reason,
         note,
-        createdAt: new Date().toISOString(),
       };
-      state.db.medEvents.push(ev);
+      if (editMedId) {
+        const existing = (state.db.medEvents || []).find((m) => m.id === editMedId);
+        if (existing) Object.assign(existing, fields);
+      } else {
+        state.db.medEvents.push(Object.assign({ id: S.generateId("md"), createdAt: new Date().toISOString() }, fields));
+      }
 
-      if ($("medAutoHandoverCheck").checked) {
+      if (!editMedId && $("medAutoHandoverCheck").checked) {
         const srcTag = source ? ` [${source}]` : "";
         const taskTitle =
           action === "ADD"
@@ -5178,7 +5451,13 @@
       state.db.meta.isSampleData = false;
       saveDb();
       closeModal("medModal");
-      showToast(action === "ADD" ? `Đã thêm thuốc ${medName} vào đơn hiện tại.` : `Đã thu hồi thuốc ${medName} khỏi đơn hiện tại.`);
+      showToast(
+        editMedId
+          ? `Đã cập nhật thông tin thuốc ${medName}.`
+          : action === "ADD"
+          ? `Đã thêm thuốc ${medName} vào đơn hiện tại.`
+          : `Đã thu hồi thuốc ${medName} khỏi đơn hiện tại.`
+      );
       renderAll();
     });
 
@@ -5402,6 +5681,27 @@
       const withdrawBtn = e.target.closest("[data-withdraw-drug]");
       if (withdrawBtn) {
         openMedModal("WITHDRAW", state.selectedPatientId, withdrawBtn.dataset.withdrawDrug);
+        return;
+      }
+
+      const editVital = e.target.closest("[data-edit-vital]");
+      if (editVital) {
+        e.stopPropagation();
+        openVitalsModalForEdit(editVital.dataset.editVital);
+        return;
+      }
+
+      const editGlucose = e.target.closest("[data-edit-glucose]");
+      if (editGlucose) {
+        e.stopPropagation();
+        openGlucoseModalForEdit(editGlucose.dataset.editGlucose);
+        return;
+      }
+
+      const editMed = e.target.closest("[data-edit-med-event]");
+      if (editMed) {
+        e.stopPropagation();
+        openMedModalForEdit(editMed.dataset.editMedEvent);
         return;
       }
 

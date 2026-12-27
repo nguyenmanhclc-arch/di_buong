@@ -1153,6 +1153,86 @@ body {
   padding: 1px 6px;
   min-width: 0;
   font-weight: 700;
+  flex-shrink: 0;
+}
+
+/* Compact 2-row Nutrition Reminder Card (optimal for both narrow desktop columns & Android) */
+.nut-card {
+  border: 1px solid var(--border);
+  border-left: 3.5px solid var(--success);
+  border-radius: 9px;
+  padding: 8px 10px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.nut-card:hover {
+  border-color: #d9a75a;
+  background: #fffdf8;
+}
+
+.nut-card.status-danger {
+  border-left-color: var(--danger);
+}
+
+.nut-card.status-warning {
+  border-left-color: #d97706;
+}
+
+.nut-card.status-normal {
+  border-left-color: var(--success);
+}
+
+.nut-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nut-card-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
+  cursor: pointer;
+}
+
+.nut-card-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.25;
+}
+
+.nut-card-who:hover .nut-card-name {
+  color: var(--primary);
+  text-decoration: underline;
+}
+
+.nut-card-top .btn-xs {
+  padding: 3px 9px;
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+
+.nut-card-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.nut-card-meta {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .inout-tabs-bar {
@@ -2443,8 +2523,42 @@ body {
 }
 
 .col-actions {
-  width: 70px;
+  width: 102px;
   text-align: right;
+  white-space: nowrap;
+}
+
+.row-inline-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.round-history-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: #eff6fe;
+  border: 1px solid #c3dcf2;
+  font-size: 12.5px;
+  color: #114b7d;
+}
+
+.round-history-switch select {
+  flex: 1;
+  min-width: 200px;
+  padding: 5px 8px;
+  border: 1px solid #a9cceb;
+  border-radius: 6px;
+  background: #ffffff;
+  font-family: inherit;
+  font-size: 12.5px;
+  color: var(--text);
 }
 
 /* Handover View */

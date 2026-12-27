@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="styles.css?v=20" />
+  <link rel="stylesheet" href="styles.css?v=24" />
 </head>
 <body>
   <!-- AUTH LOGIN GATE (Shown automatically when Supabase Cloud is configured and user is not logged in) -->
@@ -204,7 +204,7 @@
               <div class="card-header dash-panel-header">
                 <div>
                   <h2 class="card-title">Bệnh nhân cần lưu ý hôm nay</h2>
-                  <p class="card-sub">Bất thường HA, nhịp tim, đường huyết hoặc chưa đo hôm nay</p>
+                  <p class="card-sub">Chỉ hiển thị bệnh nhân bất thường — xếp mức độ nặng nhất lên đầu</p>
                 </div>
                 <button class="btn btn-xs btn-panel-priority" data-goto="patients">Danh sách →</button>
               </div>
@@ -312,6 +312,7 @@
           <!-- Quick record action strip -->
           <div class="detail-action-strip">
             <button class="btn btn-primary" id="btnDetailStartRound">Khám đi buồng</button>
+            <button class="btn btn-secondary" id="btnDetailEditRound">Sửa đi buồng</button>
             <button class="btn btn-act-vitals" id="btnDetailAddVitals">DHST</button>
             <button class="btn btn-act-glucose" id="btnDetailAddGlucose">Đường máu</button>
             <button class="btn btn-top-addpt" id="btnDetailAddMed">+ Thêm thuốc</button>
@@ -1019,10 +1020,11 @@
   <div class="modal-backdrop hidden" id="vitalsModal">
     <div class="modal">
       <div class="modal-header">
-        <h3>Ghi nhận Sinh hiệu</h3>
+        <h3 id="vitalsModalTitle">Ghi nhận Sinh hiệu</h3>
         <button class="icon-btn" data-close-modal="vitalsModal">✕</button>
       </div>
       <form id="vitalsForm">
+        <input type="hidden" id="vitalsEditIdInput" value="" />
         <div class="modal-body">
           <div class="form-group">
             <label for="vitalsPatientSelect">Bệnh nhân *</label>
@@ -1083,7 +1085,7 @@
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline" data-close-modal="vitalsModal">Hủy</button>
-          <button type="submit" class="btn btn-primary">Lưu chỉ số</button>
+          <button type="submit" class="btn btn-primary" id="vitalsSubmitBtn">Lưu chỉ số</button>
         </div>
       </form>
     </div>
@@ -1093,10 +1095,11 @@
   <div class="modal-backdrop hidden" id="glucoseModal">
     <div class="modal">
       <div class="modal-header">
-        <h3>Đường máu mao mạch</h3>
+        <h3 id="glucoseModalTitle">Đường máu mao mạch</h3>
         <button class="icon-btn" data-close-modal="glucoseModal">✕</button>
       </div>
       <form id="glucoseForm">
+        <input type="hidden" id="glucoseEditIdInput" value="" />
         <input type="hidden" id="glucoseSlotInput" value="06:00" />
         <input type="hidden" id="glucoseTxTypeInput" value="none" />
         <input type="hidden" id="glucoseUnitSelect" value="mmol/L" />
@@ -1157,7 +1160,7 @@
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline" data-close-modal="glucoseModal">Hủy</button>
-          <button type="submit" class="btn btn-purple">Lưu kết quả đường huyết</button>
+          <button type="submit" class="btn btn-purple" id="glucoseSubmitBtn">Lưu kết quả đường huyết</button>
         </div>
       </form>
     </div>
@@ -1227,6 +1230,7 @@
         <button class="icon-btn" data-close-modal="medModal">✕</button>
       </div>
       <form id="medForm">
+        <input type="hidden" id="medEditIdInput" value="" />
         <input type="hidden" id="medActionTypeInput" value="ADD" />
         <div class="modal-body">
           <div class="form-group">
@@ -1437,6 +1441,11 @@
             </div>
           </div>
           <div id="roundPatientSummaryStrip" class="round-patient-strip"></div>
+          <div id="roundHistorySwitchBar" class="round-history-switch hidden">
+            <label for="roundHistorySwitchSelect"><strong>Sửa lượt đi buồng trước đây:</strong></label>
+            <select id="roundHistorySwitchSelect"></select>
+            <button type="button" class="btn btn-xs btn-outline hidden" id="btnRoundSwitchNew">+ Tạo lượt mới</button>
+          </div>
 
           <!-- 1. DHST -->
           <div class="round-section">
@@ -1642,6 +1651,6 @@
   <script src="storage.js?v=14"></script>
   <script src="charts.js"></script>
   <script src="scores.js"></script>
-  <script src="app.js?v=20"></script>
+  <script src="app.js?v=24"></script>
 </body>
 </html>
