@@ -104,8 +104,8 @@
       alerts.push("Huyết áp thấp / tụt HA");
       upgrade("danger");
     } else if (s >= 130 || d >= 85) {
+      // HA bình thường cao (130-139 / 85-89): vẫn trong ngưỡng bình thường, không tính là chỉ số bất thường
       alerts.push("HA bình thường cao");
-      upgrade("warning");
     }
 
     if (h > 120) {

@@ -133,7 +133,7 @@
     selectedPatientId: null,
     patientSearch: "",
     patientFilter: "all",
-    selectedRoom: "all",
+    selectedRooms: new Set(),
     chartDays: 7,
     dashInOutDate: S.formatDateISO(new Date()),
     dashInOutTab: "all",
@@ -263,11 +263,29 @@
     return state.db.patients.find((p) => p.id === id) || null;
   }
 
+  function normalizeTimeHM(t) {
+    const raw = String(t || "").trim();
+    const m = raw.match(/^(\d{1,2}):(\d{1,2})/);
+    if (!m) return "00:00";
+    return `${m[1].padStart(2, "0")}:${m[2].padStart(2, "0")}`;
+  }
+
   function getPatientVitals(patientId) {
-    return state.db.vitals
-      .filter((v) => v.patientId === patientId)
-      .slice()
-      .sort((a, b) => `${b.date}T${b.time || "00:00"}`.localeCompare(`${a.date}T${a.time || "00:00"}`));
+    return (state.db.vitals || [])
+      .map((v, idx) => ({ v, idx }))
+      .filter(({ v }) => v.patientId === patientId)
+      .sort((a, b) => {
+        const ka = `${a.v.date || ""}T${normalizeTimeHM(a.v.time)}`;
+        const kb = `${b.v.date || ""}T${normalizeTimeHM(b.v.time)}`;
+        const cmp = kb.localeCompare(ka);
+        if (cmp !== 0) return cmp;
+        const ta = a.v.updatedAt || a.v.createdAt || "";
+        const tb = b.v.updatedAt || b.v.createdAt || "";
+        const tCmp = tb.localeCompare(ta);
+        if (tCmp !== 0) return tCmp;
+        return b.idx - a.idx;
+      })
+      .map(({ v }) => v);
   }
 
   function getLatestVital(patientId) {
@@ -277,9 +295,32 @@
 
   function getPatientGlucose(patientId) {
     return (state.db.glucoseLogs || [])
-      .filter((g) => g.patientId === patientId)
-      .slice()
-      .sort((a, b) => `${b.date}T${b.time || "00:00"}`.localeCompare(`${a.date}T${a.time || "00:00"}`));
+      .map((g, idx) => ({ g, idx }))
+      .filter(({ g }) => g.patientId === patientId)
+      .sort((a, b) => {
+        const ka = `${a.g.date || ""}T${normalizeTimeHM(a.g.time)}`;
+        const kb = `${b.g.date || ""}T${normalizeTimeHM(b.g.time)}`;
+        const cmp = kb.localeCompare(ka);
+        if (cmp !== 0) return cmp;
+        const ta = a.g.updatedAt || a.g.createdAt || "";
+        const tb = b.g.updatedAt || b.g.createdAt || "";
+        const tCmp = tb.localeCompare(ta);
+        if (tCmp !== 0) return tCmp;
+        return b.idx - a.idx;
+      })
+      .map(({ g }) => g);
+  }
+
+  function clearPriorityDismissalToday(patientId) {
+    const today = S.formatDateISO(new Date());
+    if (
+      state.db.dismissedPriorityByDate &&
+      Array.isArray(state.db.dismissedPriorityByDate[today])
+    ) {
+      state.db.dismissedPriorityByDate[today] = state.db.dismissedPriorityByDate[today].filter(
+        (id) => id !== patientId
+      );
+    }
   }
 
   function getLatestGlucose(patientId) {
@@ -1142,32 +1183,46 @@
       });
     }
 
-    // Ensure selectedRoom still exists
-    if (state.selectedRoom !== "all" && !roomMap.has(state.selectedRoom)) {
-      state.selectedRoom = "all";
+    // Prune any selected rooms that no longer exist in current filtered list
+    for (const rk of Array.from(state.selectedRooms)) {
+      if (!roomMap.has(rk)) state.selectedRooms.delete(rk);
     }
 
-    // Render Room Quick-Filter Bar when there are >= 2 rooms
+    const isAllSelected = state.selectedRooms.size === 0;
+    const chkSvg = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+
+    // Render Room Multi-Select Filter Bar when there are >= 2 rooms
     const roomBar = $("roomFilterBar");
     if (roomGroups.length >= 2) {
       roomBar.classList.remove("hidden");
+      const selectedPtCount = isAllSelected
+        ? filteredList.length
+        : roomGroups
+            .filter((g) => state.selectedRooms.has(g.key))
+            .reduce((sum, g) => sum + g.patients.length, 0);
+      const countHint = isAllSelected
+        ? ""
+        : `<span class="room-selected-summary">Đang chọn ${state.selectedRooms.size} phòng (${selectedPtCount} BN)</span>`;
       roomBar.innerHTML =
-        `<span class="room-filter-label">Chọn nhanh phòng:</span>` +
-        `<button class="pill ${state.selectedRoom === "all" ? "active" : ""}" data-room-filter="all">Tất cả (${filteredList.length})</button>` +
+        `<span class="room-filter-label">Chọn phòng:</span>` +
+        `<button type="button" class="pill ${isAllSelected ? "active" : ""}" data-room-filter="all">Tất cả (${filteredList.length})</button>` +
         roomGroups
           .map((g) => {
             const cfg = getRoomConfig(g.rawValue || g.key);
             const tierPillCls = cfg ? ` pill-tier-${cfg.tier}` : "";
             const tierSuffix = cfg && cfg.tier !== "standard" ? ` · ${cfg.tierLabel}` : "";
-            return `<button class="pill${tierPillCls} ${state.selectedRoom === g.key ? "active" : ""}" data-room-filter="${esc(g.key)}">${esc(g.label)}${esc(tierSuffix)} (${g.patients.length})</button>`;
+            const checked = state.selectedRooms.has(g.key);
+            return `<button type="button" class="pill room-multi-pill${tierPillCls}${checked ? " active" : ""}" data-room-filter="${esc(g.key)}" aria-pressed="${checked ? "true" : "false"}"><span class="room-pill-chk" aria-hidden="true">${checked ? chkSvg : ""}</span>${esc(g.label)}${esc(tierSuffix)} (${g.patients.length})</button>`;
           })
-          .join("");
+          .join("") +
+        countHint;
     } else {
       roomBar.classList.add("hidden");
     }
 
-    const visibleGroups =
-      state.selectedRoom === "all" ? roomGroups : roomGroups.filter((g) => g.key === state.selectedRoom);
+    const visibleGroups = isAllSelected
+      ? roomGroups
+      : roomGroups.filter((g) => state.selectedRooms.has(g.key));
 
     const container = $("patientCardsGrid");
     if (visibleGroups.length === 0) {
@@ -2482,6 +2537,7 @@
 
     // Auto-sync into patient's core records (tagged with roundId)
     if (sys && dia && hr) {
+      const nowIso = new Date().toISOString();
       state.db.vitals.push({
         id: S.generateId("vt"),
         roundId,
@@ -2496,7 +2552,11 @@
         spo2,
         temp,
         note: vNote,
+        createdAt: nowIso,
+        updatedAt: nowIso,
       });
+      const vEval = S.evaluateVitals(sys, dia, hr, rr, spo2, temp);
+      if (vEval && vEval.isAbnormal) clearPriorityDismissalToday(pt.id);
     }
 
     if (diagText && diagText !== prevDiagText) {
@@ -4668,7 +4728,14 @@
     $("roomFilterBar").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-room-filter]");
       if (!btn) return;
-      state.selectedRoom = btn.dataset.roomFilter;
+      const key = btn.dataset.roomFilter;
+      if (key === "all") {
+        state.selectedRooms.clear();
+      } else if (state.selectedRooms.has(key)) {
+        state.selectedRooms.delete(key);
+      } else {
+        state.selectedRooms.add(key);
+      }
       renderPatientsList();
     });
 
@@ -5253,10 +5320,11 @@
         temp: tempVal !== "" ? Number(tempVal) : null,
         note: $("vitalsNoteInput").value.trim(),
       };
+      const nowIso = new Date().toISOString();
       if (editVitalId) {
         const existing = (state.db.vitals || []).find((v) => v.id === editVitalId);
         if (existing) {
-          Object.assign(existing, fields);
+          Object.assign(existing, fields, { updatedAt: nowIso });
           if (existing.roundId) {
             const linkedRd = (state.db.roundLogs || []).find((r) => r.id === existing.roundId);
             if (linkedRd) {
@@ -5273,8 +5341,10 @@
           }
         }
       } else {
-        state.db.vitals.push(Object.assign({ id: S.generateId("vt") }, fields));
+        state.db.vitals.push(Object.assign({ id: S.generateId("vt"), createdAt: nowIso, updatedAt: nowIso }, fields));
       }
+      const vEval = S.evaluateVitals(fields.sys, fields.dia, fields.hr, fields.rr, fields.spo2, fields.temp);
+      if (vEval && vEval.isAbnormal) clearPriorityDismissalToday(fields.patientId);
       state.db.meta.isSampleData = false;
       saveDb();
       closeModal("vitalsModal");
@@ -5318,12 +5388,15 @@
         note: $("glucoseNoteInput").value.trim(),
       };
       state.db.glucoseLogs = state.db.glucoseLogs || [];
+      const nowIso = new Date().toISOString();
       if (editGlId) {
         const existing = state.db.glucoseLogs.find((g) => g.id === editGlId);
-        if (existing) Object.assign(existing, fields);
+        if (existing) Object.assign(existing, fields, { updatedAt: nowIso });
       } else {
-        state.db.glucoseLogs.push(Object.assign({ id: S.generateId("gl") }, fields));
+        state.db.glucoseLogs.push(Object.assign({ id: S.generateId("gl"), createdAt: nowIso, updatedAt: nowIso }, fields));
       }
+      const glEval = S.evaluateGlucose(fields.value, fields.unit);
+      if (glEval && glEval.isAbnormal) clearPriorityDismissalToday(fields.patientId);
       state.db.meta.isSampleData = false;
       saveDb();
       closeModal("glucoseModal");

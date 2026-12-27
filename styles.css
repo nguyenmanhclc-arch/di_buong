@@ -1873,6 +1873,41 @@ body {
   color: #ffffff;
 }
 
+/* Multi-select room filter pills */
+.room-multi-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.room-pill-chk {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1.5px solid currentColor;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  opacity: 0.65;
+  transition: background 0.14s, opacity 0.14s;
+}
+
+.room-multi-pill.active .room-pill-chk {
+  background: rgba(255, 255, 255, 0.25);
+  border-color: #ffffff;
+  color: #ffffff;
+  opacity: 1;
+}
+
+.room-selected-summary {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--primary);
+  white-space: nowrap;
+}
+
 .room-header-left {
   display: flex;
   align-items: center;
