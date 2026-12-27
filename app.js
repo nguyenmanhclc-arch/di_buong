@@ -339,7 +339,21 @@
   function getAgeDisplay(birthYear) {
     if (!birthYear) return "";
     const age = new Date().getFullYear() - Number(birthYear);
-    return age > 0 && age < 130 ? `${birthYear} (${age} tuổi)` : String(birthYear);
+    return age > 0 && age < 130 ? `${birthYear} (${age}t)` : String(birthYear);
+  }
+
+  function formatShortDateVN(isoDate) {
+    if (!isoDate) return "";
+    const parts = String(isoDate).split("-");
+    if (parts.length !== 3) return isoDate;
+    const curYear = String(new Date().getFullYear());
+    return parts[0] === curYear ? `${parts[2]}/${parts[1]}` : `${parts[2]}/${parts[1]}/${parts[0]}`;
+  }
+
+  function formatCompactDateTime(isoDate, timeStr, todayIso) {
+    const today = todayIso || S.formatDateISO(new Date());
+    if (isoDate === today) return timeStr || "Hôm nay";
+    return `${formatShortDateVN(isoDate)}${timeStr ? ` ${timeStr}` : ""}`;
   }
 
   function formatRoomBed(pt) {
@@ -406,18 +420,18 @@
 
   function nutritionBadgeHtml(nutStatus) {
     if (!nutStatus || !nutStatus.hasAssessment) {
-      return `<span class="badge badge-danger"><span class="badge-dot"></span>Chưa đánh giá DD</span>`;
+      return `<span class="badge badge-danger"><span class="badge-dot"></span>Chưa DD</span>`;
     }
     if (nutStatus.reminderState === "overdue") {
-      return `<span class="badge badge-danger"><span class="badge-dot"></span>Quá hạn DD (${Math.abs(nutStatus.daysUntilDue)} ngày)</span>`;
+      return `<span class="badge badge-danger"><span class="badge-dot"></span>Quá DD ${Math.abs(nutStatus.daysUntilDue)}N</span>`;
     }
     if (nutStatus.reminderState === "due_today") {
-      return `<span class="badge badge-warning"><span class="badge-dot"></span>Đến hạn DD hôm nay</span>`;
+      return `<span class="badge badge-warning"><span class="badge-dot"></span>Hạn DD hôm nay</span>`;
     }
     if (nutStatus.reminderState === "due_soon") {
-      return `<span class="badge badge-info"><span class="badge-dot"></span>Đánh giá DD ngày mai</span>`;
+      return `<span class="badge badge-info"><span class="badge-dot"></span>DD ngày mai</span>`;
     }
-    return `<span class="badge badge-normal"><span class="badge-dot"></span>DD ${nutStatus.latest.score}đ · hẹn ${S.formatDateVN(nutStatus.nextDueDate)}</span>`;
+    return `<span class="badge badge-normal"><span class="badge-dot"></span>DD ${nutStatus.latest.score}đ · ${formatShortDateVN(nutStatus.nextDueDate)}</span>`;
   }
 
   function txBadgeHtml(log) {
@@ -465,9 +479,9 @@
   function medHisCheckBadgeHtml(isDone, evId) {
     const checkSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
     if (isDone) {
-      return `<button type="button" class="med-his-pill is-done" data-toggle-med-his="${esc(evId)}" title="Đã nhập lên HIS — bấm để bỏ đánh dấu"><span class="med-his-dot">${checkSvg}</span>Đã nhập HIS</button>`;
+      return `<button type="button" class="med-his-pill is-done" data-toggle-med-his="${esc(evId)}" title="Đã nhập lên HIS — bấm để bỏ đánh dấu"><span class="med-his-dot">${checkSvg}</span>Đã HIS</button>`;
     }
-    return `<button type="button" class="med-his-pill" data-toggle-med-his="${esc(evId)}" title="Đánh dấu thuốc này đã nhập lên HIS">Chưa nhập HIS</button>`;
+    return `<button type="button" class="med-his-pill" data-toggle-med-his="${esc(evId)}" title="Đánh dấu thuốc này đã nhập lên HIS">Chưa HIS</button>`;
   }
 
   function dischargeCheckBadgeHtml(pt) {
@@ -506,12 +520,12 @@
     if (pt.admissionDate) {
       const d = S.diffDaysISO(pt.admissionDate, ref);
       if (d > maxDays) maxDays = d;
-      parts.push(`Viện: ${formatStayDuration(pt.admissionDate, ref)}`);
+      parts.push(`V:${formatStayDuration(pt.admissionDate, ref)}`);
       tips.push(`Vào viện: ${S.formatDateVN(pt.admissionDate)}`);
     }
     if (pt.deptAdmissionDate) {
       const d = S.diffDaysISO(pt.deptAdmissionDate, ref);
-      parts.push(`Khoa: ${formatStayDuration(pt.deptAdmissionDate, ref)}`);
+      parts.push(`K:${formatStayDuration(pt.deptAdmissionDate, ref)}`);
       tips.push(`Vào khoa: ${S.formatDateVN(pt.deptAdmissionDate)}`);
     }
     const longCls = maxDays >= 14 ? " stay-long" : "";
@@ -721,8 +735,8 @@
             ? "status-warning"
             : "status-normal";
         const detailLine = status.hasAssessment
-          ? `${S.formatDateVN(status.latest.date)} · <strong>${status.latest.score}đ</strong> (${status.evalInfo.intervalDays}N)`
-          : `Chưa có đánh giá`;
+          ? `${formatShortDateVN(status.latest.date)} · <strong>${status.latest.score}đ</strong> (${status.evalInfo.intervalDays}N)`
+          : `Chưa đánh giá`;
 
         const rb = formatRoomBedCompact(patient);
         return `
@@ -867,17 +881,17 @@
       <span class="kpi-flow-in" style="cursor:pointer;" data-scroll-inout="in" title="${esc(inTip)}">Vào: ${admittedTodayPts.length}</span>
       <span class="kpi-flow-out" style="cursor:pointer;" data-scroll-inout="out" title="${esc(outTip)}">Ra: ${totalOutToday}</span>
     `;
-    $("kpiMeasuredToday").textContent = `Đã đo HA hôm nay: ${measuredTodayCount}/${patients.length}`;
+    $("kpiMeasuredToday").textContent = `Đo HA: ${measuredTodayCount}/${patients.length}`;
 
     // Render Admitted / Discharged list for selected date (defaults to today)
     renderDashboardInOutLists();
     $("kpiAbnormalCount").textContent = String(abnormalCount);
     $("kpiNutritionDue").textContent = String(nutritionDueCount);
-    $("kpiNutritionMeta").textContent = nutritionDueCount > 0 ? "Cần đánh giá lại / quá hạn" : "Đều đúng lịch hẹn";
+    $("kpiNutritionMeta").textContent = nutritionDueCount > 0 ? "Đến hạn / quá hạn" : "Đủ lịch";
     $("kpiMedChangesToday").textContent = String(todayMeds.length);
-    $("kpiMedChangesBreakdown").textContent = `Thêm: ${addedCount} · Thu hồi: ${withdrawnCount}`;
+    $("kpiMedChangesBreakdown").textContent = `+${addedCount} thêm · −${withdrawnCount} thu hồi`;
     $("kpiPendingTasks").textContent = String(pendingTasks);
-    $("kpiTaskSummary").textContent = `Tổng ${todayTasks.length} việc (${todayTasks.length - pendingTasks} đã xong)`;
+    $("kpiTaskSummary").textContent = todayTasks.length ? `${todayTasks.length - pendingTasks}/${todayTasks.length} xong` : "0 việc";
 
     // Nutrition Reminders card
     renderNutritionReminderList($("dashboardNutritionReminders"), today, false);
@@ -929,16 +943,16 @@
               }
             }
             const vitalsHtml = latest
-              ? `<span class="badge badge-neutral">HA ${latest.sys}/${latest.dia}</span>
-                 <span class="badge badge-neutral">Mạch ${latest.hr}</span>
+              ? `<span class="badge badge-neutral"><strong>${latest.sys}/${latest.dia}</strong></span>
+                 <span class="badge badge-neutral">M ${latest.hr}</span>
                  ${extraBadges.join("")}
                  ${evalRes && evalRes.isAbnormal ? severityBadgeHtml(evalRes) : ""}`
               : "";
             const glHtml =
               latestGl && evalGl && evalGl.isAbnormal
-                ? `<span class="badge ${evalGl.severity === "danger" ? "badge-danger" : "badge-warning"}">ĐM ${evalGl.mmol} mmol/L · ${esc(evalGl.label)}</span>`
+                ? `<span class="badge ${evalGl.severity === "danger" ? "badge-danger" : "badge-warning"}">ĐM ${evalGl.mmol} · ${esc(evalGl.label)}</span>`
                 : latestGl
-                ? `<span class="badge badge-purple">ĐM ${evalGl.mmol} mmol/L</span>`
+                ? `<span class="badge badge-purple">ĐM ${evalGl.mmol}</span>`
                 : "";
 
             const rb = formatRoomBedCompact(patient);
@@ -946,12 +960,12 @@
               <div class="priority-item status-${worstSev}" data-open-patient="${esc(patient.id)}">
                 <div style="min-width:0;flex:1;">
                   <div class="priority-name">${patientPrefixBadgesHtml(patient)}${esc(patient.name)} ${rb ? `<span class="bed-pill bed-pill-inline">${esc(rb)}</span>` : ""}</div>
-                  <div class="priority-meta">${esc(patient.diagnosis || "Chưa ghi chẩn đoán chính")}</div>
+                  ${patient.diagnosis ? `<div class="priority-meta">${esc(patient.diagnosis)}</div>` : ""}
                 </div>
                 <div class="vitals-inline">
                   ${vitalsHtml}
                   ${glHtml}
-                  <button type="button" class="inout-del-btn" data-dismiss-priority="${esc(patient.id)}" title="Xóa khỏi mục cần lưu ý hôm nay (giữ nguyên bệnh nhân trong buồng)" aria-label="Xóa khỏi cần lưu ý hôm nay">×</button>
+                  <button type="button" class="inout-del-btn" data-dismiss-priority="${esc(patient.id)}" title="Ẩn khỏi mục lưu ý hôm nay" aria-label="Ẩn khỏi cần lưu ý">×</button>
                 </div>
               </div>
             `;
@@ -962,30 +976,28 @@
     // Today's Med Changes
     const medsEl = $("dashboardTodayMeds");
     if (todayMeds.length === 0) {
-      medsEl.innerHTML = `<div class="empty-state">Hôm nay chưa có thay đổi thuốc thêm hoặc thu hồi nào.</div>`;
+      medsEl.innerHTML = `<div class="empty-state">Chưa có thuốc thêm / thu hồi hôm nay.</div>`;
     } else {
       medsEl.innerHTML = todayMeds
         .map((ev) => {
           const pt = getPatientById(ev.patientId);
           const isAdd = ev.action === "ADD";
           const hisDone = isMedEventHisEntered(ev);
+          const cleanNote = (ev.note || "").replace(/^Ngày (chỉ định|thu hồi):\s*/i, "");
           return `
             <div class="timeline-item type-${ev.action}${hisDone ? " med-his-done" : ""}" style="cursor:pointer;" data-open-patient="${esc(ev.patientId)}">
               <div style="flex:1;min-width:0;">
-                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                   ${hisDone ? `<span class="rv-check-badge" title="Đã nhập lên HIS"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>` : ""}
-                  <span class="badge ${isAdd ? "badge-normal" : "badge-danger"}">${isAdd ? "+ Thuốc thêm" : "− Thuốc thu hồi"}</span>
-                  <strong>${esc(ev.medName)}</strong>
-                  ${ev.dosage ? `<span class="muted">(${esc(ev.dosage)})</span>` : ""}
+                  <span class="badge ${isAdd ? "badge-normal" : "badge-danger"}">${isAdd ? "+ Thêm" : "− Thu hồi"}</span>
+                  <strong>${esc(ev.medName)}</strong>${ev.dosage ? ` <span class="muted">(${esc(ev.dosage)})</span>` : ""}
                   ${ev.source ? `<span class="badge badge-info">${esc(ev.source)}</span>` : ""}
                 </div>
-                <div class="med-meta">BN: <strong>${esc(pt ? pt.name : "Đã xóa")}</strong> · ${esc(ev.time || "--:--")}</div>
-                ${ev.reason ? `<div class="med-meta"><strong>Lý do:</strong> ${esc(ev.reason)}</div>` : ""}
-                ${ev.note ? `<div class="med-meta">Ghi chú: ${esc(ev.note)}</div>` : ""}
+                <div class="med-meta"><strong>${esc(pt ? pt.name : "Đã xóa")}</strong> · ${esc(ev.time || "")}${ev.reason ? ` · ${esc(ev.reason)}` : ""}${cleanNote ? ` · ${esc(cleanNote)}` : ""}</div>
               </div>
               <div class="med-card-actions">
                 ${medHisCheckBadgeHtml(hisDone, ev.id)}
-                <button type="button" class="inout-del-btn" data-delete-med-event="${esc(ev.id)}" title="Xóa bản ghi thuốc này" aria-label="Xóa bản ghi thuốc">×</button>
+                <button type="button" class="inout-del-btn" data-delete-med-event="${esc(ev.id)}" title="Xóa" aria-label="Xóa">×</button>
               </div>
             </div>
           `;
@@ -1028,12 +1040,12 @@
       clearBtn.classList.toggle("hidden", dischargedLogs.length === 0);
     }
 
-    $("dashAdmittedTitle").textContent = `Bệnh nhân vào (${admitted.length})`;
-    $("dashDischargedTitle").textContent = `Bệnh nhân ra (${totalOut})`;
+    $("dashAdmittedTitle").textContent = `Vào (${admitted.length})`;
+    $("dashDischargedTitle").textContent = `Ra (${totalOut})`;
 
     const admEl = $("dashboardAdmittedList");
     if (admitted.length === 0) {
-      admEl.innerHTML = `<div class="muted" style="font-size:12.5px;">Không có bệnh nhân vào trong ngày ${S.formatDateVN(dateStr)}.</div>`;
+      admEl.innerHTML = `<div class="muted" style="font-size:12.5px;">Chưa có BN vào.</div>`;
     } else {
       admEl.innerHTML = admitted
         .map((p) => {
@@ -1047,11 +1059,11 @@
               <div class="inout-card-top">
                 <div class="inout-card-name">${patientPrefixBadgesHtml(p)}${esc(p.name)} ${rb ? `<span class="bed-pill bed-pill-inline">${esc(rb)}</span>` : ""}</div>
                 <div class="inout-card-right">
-                  <span class="badge badge-normal">Mới vào</span>
-                  <button type="button" class="inout-del-btn" data-clear-admitted-date="${esc(p.id)}" title="Xóa khỏi danh sách vào ngày này (giữ nguyên bệnh nhân trong buồng)" aria-label="Xóa khỏi danh sách vào">×</button>
+                  <span class="badge badge-normal">Vào</span>
+                  <button type="button" class="inout-del-btn" data-clear-admitted-date="${esc(p.id)}" title="Xóa khỏi danh sách vào ngày này" aria-label="Xóa">×</button>
                 </div>
               </div>
-              <div class="inout-card-meta">${esc(p.diagnosis || "Chưa ghi CĐ")}${esc(transferNote)}</div>
+              ${p.diagnosis || transferNote ? `<div class="inout-card-meta">${esc(p.diagnosis || "")}${esc(transferNote)}</div>` : ""}
             </div>
           `;
         })
@@ -1060,7 +1072,7 @@
 
     const outEl = $("dashboardDischargedList");
     if (totalOut === 0) {
-      outEl.innerHTML = `<div class="muted" style="font-size:12.5px;">Không có bệnh nhân ra viện trong ngày ${S.formatDateVN(dateStr)}.</div>`;
+      outEl.innerHTML = `<div class="muted" style="font-size:12.5px;">Chưa có BN ra.</div>`;
     } else {
       const plannedHtml = plannedOut
         .map((p) => {
@@ -1258,10 +1270,10 @@
 
             const vitalsCell = latest
               ? `<div class="ward-vitals-line">
-                   <strong>HA ${latest.sys}/${latest.dia}</strong> · <span>Mạch ${latest.hr}</span>
-                   ${severityBadgeHtml(evalRes)}
+                   <strong>${latest.sys}/${latest.dia}</strong> · <span>M ${latest.hr}</span>
+                   ${evalRes && evalRes.isAbnormal ? severityBadgeHtml(evalRes) : ""}
                  </div>
-                 <div class="ward-sub">${extVitals ? `${esc(extVitals)} · ` : ""}${S.formatDateVN(latest.date)} ${esc(latest.time || "")}</div>`
+                 <div class="ward-sub">${extVitals ? `${esc(extVitals)} · ` : ""}${esc(formatCompactDateTime(latest.date, latest.time, today))}</div>`
               : `<span class="badge badge-neutral">Chưa đo</span>`;
 
             const glColor =
@@ -1271,8 +1283,8 @@
                 ? "var(--warning)"
                 : "var(--text)";
             const glCell = latestGl
-              ? `<span class="mobile-inline-label">ĐM:</span> <strong style="color:${glColor};">${evalGl.mmol} mmol/L</strong>
-                 <div class="ward-sub">${S.formatDateVN(latestGl.date)} ${esc(latestGl.time || "")}</div>`
+              ? `<span class="mobile-inline-label">ĐM:</span> <strong style="color:${glColor};">${evalGl.mmol}</strong>
+                 <div class="ward-sub">${esc(formatCompactDateTime(latestGl.date, latestGl.time, today))}</div>`
               : `<span class="ward-sub">—</span>`;
 
             return `
@@ -1284,16 +1296,16 @@
                   ${patientStayBadgeHtml(p, today)}
                 </td>
                 <td class="ward-cell-diag" style="min-width:145px;">
-                  <div class="ward-diag-line"><strong>${esc(p.diagnosis || "Chưa cập nhật")}</strong></div>
+                  <div class="ward-diag-line">${p.diagnosis ? `<strong>${esc(p.diagnosis)}</strong>` : `<span class="muted">—</span>`}</div>
                   ${p.secondaryDiagnosis ? `<div class="ward-diag-sub">${esc(p.secondaryDiagnosis)}</div>` : ""}
                 </td>
-                <td class="ward-cell-vitals${latest ? "" : " ward-vitals-empty"}" style="min-width:185px;">${vitalsCell}</td>
-                <td class="ward-cell-glucose${latestGl ? "" : " ward-cell-empty"}" style="width:76px;">${glCell}</td>
-                <td class="ward-cell-meta" style="min-width:145px;">
+                <td class="ward-cell-vitals${latest ? "" : " ward-vitals-empty"}" style="min-width:165px;">${vitalsCell}</td>
+                <td class="ward-cell-glucose${latestGl ? "" : " ward-cell-empty"}" style="width:68px;">${glCell}</td>
+                <td class="ward-cell-meta" style="min-width:130px;">
                   <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-                    <span class="badge badge-neutral">${meds.active.length} thuốc</span>
+                    ${meds.active.length > 0 ? `<span class="badge badge-neutral">${meds.active.length} thuốc</span>` : ""}
                     ${nutritionBadgeHtml(nutStatus)}
-                    ${p.plannedDischargeDate ? `<span class="badge badge-warning">RV: ${S.formatDateVN(p.plannedDischargeDate)}</span>` : ""}
+                    ${p.plannedDischargeDate ? `<span class="badge badge-warning">RV ${formatShortDateVN(p.plannedDischargeDate)}</span>` : ""}
                   </div>
                 </td>
                 <td class="ward-cell-actions" style="width:330px;">
@@ -1318,10 +1330,11 @@
 
         const roomCfg = getRoomConfig(group.rawValue || group.key);
         const tierCls = group.isUnassigned ? "room-tier-unassigned" : roomCfg ? `room-tier-${roomCfg.tier}` : "room-tier-standard";
-        const tierBadgeHtml = roomCfg
-          ? `<span class="room-tier-badge tier-${roomCfg.tier}">${esc(roomCfg.tierLabel)} · T${roomCfg.floor}</span>`
-          : "";
-        const capText = roomCfg ? `${group.patients.length}/${roomCfg.beds.length} BN` : `${group.patients.length} BN`;
+        const tierBadgeHtml =
+          roomCfg && roomCfg.tier !== "standard"
+            ? `<span class="room-tier-badge tier-${roomCfg.tier}">${esc(roomCfg.tierLabel)}</span>`
+            : "";
+        const capText = roomCfg ? `${group.patients.length}/${roomCfg.beds.length}` : `${group.patients.length} BN`;
 
         return `
           <div class="room-section ${tierCls}">
@@ -1331,7 +1344,7 @@
                 ${tierBadgeHtml}
                 <span class="pill-count">${capText}</span>
                 ${abnormalInRoom > 0 ? `<span class="badge badge-danger">${abnormalInRoom} bất thường</span>` : ""}
-                ${nutDueInRoom > 0 ? `<span class="badge badge-warning">${nutDueInRoom} đến hạn DD</span>` : ""}
+                ${nutDueInRoom > 0 ? `<span class="badge badge-warning">${nutDueInRoom} hạn DD</span>` : ""}
               </div>
               ${
                 group.isUnassigned
@@ -1347,9 +1360,9 @@
                       <th>Giường</th>
                       <th>Bệnh nhân</th>
                       <th>Chẩn đoán</th>
-                      <th>DHST gần nhất</th>
-                      <th>Đường máu</th>
-                      <th>Thuốc &amp; Dinh dưỡng</th>
+                      <th>DHST</th>
+                      <th>ĐM</th>
+                      <th>Thuốc / DD</th>
                       <th style="text-align:right;">Thao tác</th>
                     </tr>
                   </thead>
@@ -1673,12 +1686,12 @@
       if (r.vitals.temp) parts.push(`t° ${r.vitals.temp}°C`);
       blocks.push(`
         <div class="round-order-block ${hasNote ? "block-note" : "block-vitals"}">
-          <div class="round-order-block-title">1. Dấu hiệu sinh tồn${hasNote ? " &amp; Diễn biến" : ""}</div>
+          <div class="round-order-block-title">DHST${hasNote ? " &amp; Diễn biến" : ""}</div>
           ${parts.length ? `<div class="round-vitals-summary"><strong>${esc(parts.join(" · "))}</strong></div>` : ""}
           ${
             hasNote
               ? `<div class="round-note-callout">
-                   <span class="round-note-label">Diễn biến / Triệu chứng / Ghi chú:</span>
+                   <span class="round-note-label">Diễn biến:</span>
                    <div class="round-note-text">${esc(r.vitals.note.trim())}</div>
                  </div>`
               : ""
@@ -1688,11 +1701,11 @@
     }
 
     if (r.addedDiagnosis && String(r.addedDiagnosis.text || "").trim()) {
-      const tgt = r.addedDiagnosis.target === "primary" ? "Cập nhật CĐ chính" : "Bổ sung CĐ phụ";
+      const tgt = r.addedDiagnosis.target === "primary" ? "CĐ chính" : "CĐ phụ";
       headerTags.push(`<span class="round-h-tag rtag-diag">Chẩn đoán</span>`);
       blocks.push(`
         <div class="round-order-block block-diag">
-          <div class="round-order-block-title">2. Thêm chẩn đoán (${tgt})</div>
+          <div class="round-order-block-title">Chẩn đoán (${tgt})</div>
           <div class="round-order-strong">${esc(r.addedDiagnosis.text)}</div>
         </div>
       `);
@@ -1703,12 +1716,12 @@
       const lines = r.addedMeds
         .map((m) => {
           const dStr = formatShortDatesList(m.dates);
-          return `<div class="round-med-line"><span class="round-bullet bullet-add">+</span> <strong class="round-med-name">${esc(m.medName)}</strong>${m.dosage ? ` <span class="round-qty-pill">${esc(m.dosage)}</span>` : ""}${m.source ? ` <span class="badge badge-info">${esc(m.source)}</span>` : ""}${dStr ? ` <span class="badge badge-neutral">Ngày: ${esc(dStr)}</span>` : ""}${m.reason ? ` <span class="round-reason">— ${esc(m.reason)}</span>` : ""}</div>`;
+          return `<div class="round-med-line"><span class="round-bullet bullet-add">+</span> <strong class="round-med-name">${esc(m.medName)}</strong>${m.dosage ? ` <span class="round-qty-pill">${esc(m.dosage)}</span>` : ""}${m.source ? ` <span class="badge badge-info">${esc(m.source)}</span>` : ""}${dStr ? ` <span class="badge badge-neutral">${esc(dStr)}</span>` : ""}${m.reason ? ` <span class="round-reason">· ${esc(m.reason)}</span>` : ""}</div>`;
         })
         .join("");
       blocks.push(`
         <div class="round-order-block block-add">
-          <div class="round-order-block-title">3. Thêm thuốc (${r.addedMeds.length})</div>
+          <div class="round-order-block-title">+ Thêm thuốc (${r.addedMeds.length})</div>
           <div class="round-med-lines">${lines}</div>
         </div>
       `);
@@ -1719,12 +1732,12 @@
       const lines = r.removedMeds
         .map((m) => {
           const dStr = formatShortDatesList(m.dates);
-          return `<div class="round-med-line"><span class="round-bullet bullet-rem">−</span> <strong class="round-med-name">${esc(m.medName)}</strong>${m.quantity ? ` <span class="round-qty-pill qty-rem">${esc(m.quantity)}</span>` : ""}${dStr ? ` <span class="badge badge-neutral">Ngày: ${esc(dStr)}</span>` : ""}${m.reason ? ` <span class="round-reason">— Lý do: ${esc(m.reason)}</span>` : ""}</div>`;
+          return `<div class="round-med-line"><span class="round-bullet bullet-rem">−</span> <strong class="round-med-name">${esc(m.medName)}</strong>${m.quantity ? ` <span class="round-qty-pill qty-rem">${esc(m.quantity)}</span>` : ""}${dStr ? ` <span class="badge badge-neutral">${esc(dStr)}</span>` : ""}${m.reason ? ` <span class="round-reason">· ${esc(m.reason)}</span>` : ""}</div>`;
         })
         .join("");
       blocks.push(`
         <div class="round-order-block block-remove">
-          <div class="round-order-block-title">4. Thu hồi thuốc (${r.removedMeds.length})</div>
+          <div class="round-order-block-title">− Thu hồi (${r.removedMeds.length})</div>
           <div class="round-med-lines">${lines}</div>
         </div>
       `);
@@ -1736,7 +1749,7 @@
       const chipsHtml = labTokens.map((t) => `<span class="round-order-chip chip-lab">${esc(t)}</span>`).join("");
       blocks.push(`
         <div class="round-order-block block-labs">
-          <div class="round-order-block-title">5. Xét nghiệm - CLS${r.labsDate ? ` · <span class="round-date-highlight">Ngày ${S.formatDateVN(r.labsDate)}</span>` : ""}</div>
+          <div class="round-order-block-title">XN - CLS${r.labsDate ? ` · <span class="round-date-highlight">${formatShortDateVN(r.labsDate)}</span>` : ""}</div>
           <div class="round-order-chips">${chipsHtml}</div>
         </div>
       `);
@@ -1748,7 +1761,7 @@
       const chipsHtml = consultTokens.map((t) => `<span class="round-order-chip chip-consult">${esc(t)}</span>`).join("");
       blocks.push(`
         <div class="round-order-block block-consult">
-          <div class="round-order-block-title">6. Hội chẩn (HC)</div>
+          <div class="round-order-block-title">Hội chẩn</div>
           <div class="round-order-chips">${chipsHtml}</div>
         </div>
       `);
@@ -1758,23 +1771,24 @@
       headerTags.push(`<span class="round-h-tag rtag-discharge">Kế hoạch RV</span>`);
       blocks.push(`
         <div class="round-order-block block-discharge">
-          <div class="round-order-block-title">7. Kế hoạch ra viện</div>
-          <div class="round-order-strong">Ngày dự kiến ra viện: ${r.dischargePlan.date ? S.formatDateVN(r.dischargePlan.date) : "Chưa chọn ngày"}</div>
+          <div class="round-order-block-title">Kế hoạch ra viện</div>
+          <div class="round-order-strong">Dự kiến: ${r.dischargePlan.date ? formatShortDateVN(r.dischargePlan.date) : "Chưa chọn ngày"}</div>
           ${r.dischargePlan.note ? `<div class="round-reason" style="margin-top:3px;">${esc(r.dischargePlan.note)}</div>` : ""}
         </div>
       `);
     }
 
     const tagsStrip = headerTags.length ? `<div class="round-summary-tags">${headerTags.join("")}</div>` : "";
+    const rbCompact = pt ? formatRoomBedCompact(pt) : "";
     const headerLeft = showPatientHeader
-      ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-           ${rb ? `<span class="bed-pill">${esc(rb)}</span>` : ""}
-           <strong style="font-size:15px;cursor:pointer;" data-open-patient="${esc(r.patientId)}">${patientPrefixBadgesHtml(pt)}${esc(pt ? pt.name : "Bệnh nhân đã xóa")}</strong>
-           <span class="muted">${S.formatDateVN(r.date)} ${esc(r.time || "")}</span>
+      ? `<div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+           ${rbCompact ? `<span class="bed-pill">${esc(rbCompact)}</span>` : ""}
+           <strong style="font-size:15px;cursor:pointer;" data-open-patient="${esc(r.patientId)}">${patientPrefixBadgesHtml(pt)}${esc(pt ? pt.name : "Đã xóa")}</strong>
+           <span class="muted">${esc(r.time || formatShortDateVN(r.date))}</span>
            ${tagsStrip}
          </div>`
-      : `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-           <strong>Ngày ${S.formatDateVN(r.date)} ${esc(r.time || "")}</strong>
+      : `<div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+           <strong>${formatShortDateVN(r.date)} ${esc(r.time || "")}</strong>
            ${tagsStrip}
          </div>`;
 
@@ -1783,11 +1797,11 @@
         <div class="round-order-head">
           ${headerLeft}
           <div class="btn-group">
-            <button type="button" class="task-status-btn ${r.hisEntered ? "is-done" : ""}" data-toggle-round-his="${esc(r.id)}" title="Đánh dấu đã nhập y lệnh lên phần mềm bệnh viện (HIS)">${r.hisEntered ? "✓ Đã nhập HIS" : "Chưa nhập HIS"}</button>
-            <button type="button" class="btn btn-xs btn-secondary" data-edit-round="${esc(r.id)}">Sửa y lệnh</button>
-            <button type="button" class="btn btn-xs btn-outline" data-copy-round="${esc(r.id)}">Copy y lệnh</button>
-            ${showPatientHeader && pt ? `<button type="button" class="btn btn-xs btn-outline" data-start-round="${esc(pt.id)}">Khám thêm</button>` : ""}
-            <button type="button" class="icon-btn" title="Xóa lượt đi buồng này" data-delete-round="${esc(r.id)}">✕</button>
+            <button type="button" class="task-status-btn ${r.hisEntered ? "is-done" : ""}" data-toggle-round-his="${esc(r.id)}" title="Đánh dấu đã nhập y lệnh lên HIS">${r.hisEntered ? "✓ Đã HIS" : "Chưa HIS"}</button>
+            <button type="button" class="btn btn-xs btn-secondary" data-edit-round="${esc(r.id)}">Sửa</button>
+            <button type="button" class="btn btn-xs btn-outline" data-copy-round="${esc(r.id)}">Copy</button>
+            ${showPatientHeader && pt ? `<button type="button" class="btn btn-xs btn-outline" data-start-round="${esc(pt.id)}">+ Khám</button>` : ""}
+            <button type="button" class="icon-btn" title="Xóa" data-delete-round="${esc(r.id)}">✕</button>
           </div>
         </div>
         <div class="round-order-body">
@@ -1868,7 +1882,7 @@
     const enteredActionable = actionableAll.filter((r) => r.hisEntered).length;
     const vitalsOnlyCount = allDay.length - actionableAll.length;
 
-    $("roundsSummaryStats").innerHTML = `Ngày <strong>${S.formatDateVN(dateStr)}</strong>: Đã đi buồng <strong>${uniquePts}/${state.db.patients.length}</strong> BN · Có y lệnh / diễn biến: <strong style="color:var(--primary);">${actionableAll.length}</strong> (Chưa nhập HIS: <strong style="color:${pendingActionable > 0 ? "var(--danger)" : "var(--success)"};">${pendingActionable}</strong> · Đã nhập: <strong style="color:var(--success);">${enteredActionable}</strong>)${vitalsOnlyCount > 0 ? ` · <span class="muted">Đã ẩn ${vitalsOnlyCount} ca chỉ ghi DHST</span>` : ""}`;
+    $("roundsSummaryStats").innerHTML = `<strong>${formatShortDateVN(dateStr)}</strong> · Khám <strong>${uniquePts}/${state.db.patients.length}</strong> · Y lệnh: <strong style="color:var(--primary);">${actionableAll.length}</strong> (Chưa HIS: <strong style="color:${pendingActionable > 0 ? "var(--danger)" : "var(--success)"};">${pendingActionable}</strong> · Đã HIS: <strong style="color:var(--success);">${enteredActionable}</strong>)${vitalsOnlyCount > 0 ? ` · <span class="muted">Ẩn ${vitalsOnlyCount} ca chỉ DHST</span>` : ""}`;
 
     $("roundsHisFilter").querySelectorAll(".pill").forEach((p) => {
       p.classList.toggle("active", p.dataset.hisFilter === state.roundsHisFilter);
@@ -2722,11 +2736,11 @@
         ? allDayTasks
         : allDayTasks.filter((t) => getTaskCategories(t).includes(state.handoverCatFilter));
 
-    $("selectedHandoverCount").textContent = `Đã chọn: ${state.selectedTaskIds.size}/${allDayTasks.length}`;
+    $("selectedHandoverCount").textContent = `${state.selectedTaskIds.size}/${allDayTasks.length}`;
 
     const tasksEl = $("handoverTasksList");
     if (visibleTasks.length === 0) {
-      tasksEl.innerHTML = `<div class="empty-state">Chưa có công việc hoặc dặn dò bàn giao nào phù hợp cho ngày ${S.formatDateVN(dateStr)}.</div>`;
+      tasksEl.innerHTML = `<div class="empty-state">Chưa có công việc bàn giao ngày ${formatShortDateVN(dateStr)}.</div>`;
     } else {
       tasksEl.innerHTML = visibleTasks
         .map((t) => {
@@ -2772,11 +2786,12 @@
 
     $("handoverAddedMeds").innerHTML =
       added.length === 0
-        ? `<div class="muted">Không có thuốc mới thêm trong ngày ${S.formatDateVN(dateStr)}.</div>`
+        ? `<div class="muted">Không có thuốc thêm.</div>`
         : added
             .map((e) => {
               const pt = getPatientById(e.patientId);
               const hisDone = isMedEventHisEntered(e);
+              const cleanNote = (e.note || "").replace(/^Ngày (chỉ định|thu hồi):\s*/i, "");
               return `
                 <div class="timeline-item type-ADD${hisDone ? " med-his-done" : ""}">
                   <div style="flex:1;min-width:0;">
@@ -2784,12 +2799,11 @@
                       ${hisDone ? `<span class="rv-check-badge" title="Đã nhập lên HIS"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>` : ""}
                       <strong>${esc(pt ? pt.name : "—")}</strong> — <span style="color:var(--success);font-weight:700;">${esc(e.medName)}</span> ${e.dosage ? `(${esc(e.dosage)})` : ""} ${e.source ? `<span class="badge badge-info">${esc(e.source)}</span>` : ""}
                     </div>
-                    <div class="med-meta">${esc(e.time || "--:--")}${e.reason ? ` · <strong>Lý do:</strong> ${esc(e.reason)}` : ""}</div>
-                    ${e.note ? `<div class="med-meta">Ghi chú: ${esc(e.note)}</div>` : ""}
+                    <div class="med-meta">${esc(e.time || "")}${e.reason ? ` · ${esc(e.reason)}` : ""}${cleanNote ? ` · ${esc(cleanNote)}` : ""}</div>
                   </div>
                   <div class="med-card-actions">
                     ${medHisCheckBadgeHtml(hisDone, e.id)}
-                    <button type="button" class="inout-del-btn" data-delete-med-event="${esc(e.id)}" title="Xóa bản ghi thuốc này" aria-label="Xóa bản ghi thuốc">×</button>
+                    <button type="button" class="inout-del-btn" data-delete-med-event="${esc(e.id)}" title="Xóa" aria-label="Xóa">×</button>
                   </div>
                 </div>
               `;
@@ -2798,11 +2812,12 @@
 
     $("handoverWithdrawnMeds").innerHTML =
       withdrawn.length === 0
-        ? `<div class="muted">Không có thuốc thu hồi trong ngày ${S.formatDateVN(dateStr)}.</div>`
+        ? `<div class="muted">Không có thuốc thu hồi.</div>`
         : withdrawn
             .map((e) => {
               const pt = getPatientById(e.patientId);
               const hisDone = isMedEventHisEntered(e);
+              const cleanNote = (e.note || "").replace(/^Ngày (chỉ định|thu hồi):\s*/i, "");
               return `
                 <div class="timeline-item type-WITHDRAW${hisDone ? " med-his-done" : ""}">
                   <div style="flex:1;min-width:0;">
@@ -2810,12 +2825,11 @@
                       ${hisDone ? `<span class="rv-check-badge" title="Đã nhập lên HIS"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>` : ""}
                       <strong>${esc(pt ? pt.name : "—")}</strong> — <span style="color:var(--danger);font-weight:700;">${esc(e.medName)}</span>${e.dosage ? ` (${esc(e.dosage)})` : ""}
                     </div>
-                    <div class="med-meta">${esc(e.time || "--:--")}${e.reason ? ` · <strong>Lý do thu hồi:</strong> ${esc(e.reason)}` : ""}</div>
-                    ${e.note ? `<div class="med-meta">Ghi chú: ${esc(e.note)}</div>` : ""}
+                    <div class="med-meta">${esc(e.time || "")}${e.reason ? ` · ${esc(e.reason)}` : ""}${cleanNote ? ` · ${esc(cleanNote)}` : ""}</div>
                   </div>
                   <div class="med-card-actions">
                     ${medHisCheckBadgeHtml(hisDone, e.id)}
-                    <button type="button" class="inout-del-btn" data-delete-med-event="${esc(e.id)}" title="Xóa bản ghi thuốc này" aria-label="Xóa bản ghi thuốc">×</button>
+                    <button type="button" class="inout-del-btn" data-delete-med-event="${esc(e.id)}" title="Xóa" aria-label="Xóa">×</button>
                   </div>
                 </div>
               `;

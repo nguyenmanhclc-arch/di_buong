@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="styles.css?v=26" />
+  <link rel="stylesheet" href="styles.css?v=27" />
 </head>
 <body>
   <!-- AUTH LOGIN GATE (Shown automatically when Supabase Cloud is configured and user is not logged in) -->
@@ -173,7 +173,6 @@
               <div class="kpi-main-row">
                 <div class="kpi-value" id="kpiAbnormalCount">0</div>
               </div>
-              <div class="kpi-meta">HA, nhịp tim hoặc đường huyết</div>
             </div>
             <div class="kpi-card kpi-nutrition">
               <div class="kpi-label">Lịch đánh giá dinh dưỡng</div>
@@ -202,10 +201,7 @@
             <!-- Panel 1: Priority Patients -->
             <div class="card dash-panel panel-priority">
               <div class="card-header dash-panel-header">
-                <div>
-                  <h2 class="card-title">Bệnh nhân cần lưu ý hôm nay</h2>
-                  <p class="card-sub">Chỉ hiển thị bệnh nhân bất thường — xếp mức độ nặng nhất lên đầu</p>
-                </div>
+                <h2 class="card-title">Bệnh nhân cần lưu ý hôm nay</h2>
                 <button class="btn btn-xs btn-panel-priority" data-goto="patients">Danh sách →</button>
               </div>
               <div class="card-body dash-panel-body">
@@ -216,10 +212,7 @@
             <!-- Panel 2: Nutrition Reminders -->
             <div class="card dash-panel panel-nutrition">
               <div class="card-header dash-panel-header">
-                <div>
-                  <h2 class="card-title">Lịch đánh giá dinh dưỡng</h2>
-                  <p class="card-sub">0–2đ (7N) · 3–4đ (5N) · 5–6đ (3N)</p>
-                </div>
+                <h2 class="card-title">Lịch đánh giá dinh dưỡng</h2>
                 <button class="btn btn-xs btn-panel-nutrition" id="btnDashAddNutrition">+ Đánh giá</button>
               </div>
               <div class="card-body dash-panel-body">
@@ -230,9 +223,7 @@
             <!-- Panel 3: Admitted / Discharged Patients -->
             <div class="card dash-panel panel-inout" id="dashboardInOutCard">
               <div class="card-header dash-panel-header">
-                <div>
-                  <h2 class="card-title">Bệnh nhân Vào / Ra</h2>
-                </div>
+                <h2 class="card-title">Bệnh nhân Vào / Ra</h2>
                 <div class="inline-date-field">
                   <input type="date" id="dashInOutDateInput" aria-label="Chọn ngày xem bệnh nhân vào ra" />
                   <button type="button" class="btn btn-xs btn-panel-inout" id="btnDashInOutToday">Hôm nay</button>
@@ -242,16 +233,16 @@
                 <button type="button" class="inout-tab active" data-inout-tab="all" id="dashInOutTabAll">Tất cả (0)</button>
                 <button type="button" class="inout-tab tab-in" data-inout-tab="in" id="dashInOutTabIn">Vào (0)</button>
                 <button type="button" class="inout-tab tab-out" data-inout-tab="out" id="dashInOutTabOut">Ra (0)</button>
-                <button type="button" class="btn btn-xs btn-act-discharge inout-clear-btn hidden" id="btnDashClearInOutHistory" title="Xóa lịch sử bệnh nhân đã ra viện trong ngày đang chọn">Xóa lịch sử ra viện</button>
+                <button type="button" class="btn btn-xs btn-act-discharge inout-clear-btn hidden" id="btnDashClearInOutHistory" title="Xóa lịch sử bệnh nhân đã ra viện trong ngày đang chọn">Xóa lịch sử</button>
               </div>
               <div class="card-body dash-panel-body">
                 <div id="dashInOutEmptyAll" class="empty-state compact-empty hidden"></div>
                 <div id="dashInOutAdmittedBlock" class="inout-group-block">
-                  <div class="sub-section-title text-success" id="dashAdmittedTitle">Bệnh nhân vào (0)</div>
+                  <div class="sub-section-title text-success" id="dashAdmittedTitle">Vào (0)</div>
                   <div id="dashboardAdmittedList" class="inout-compact-grid"></div>
                 </div>
                 <div id="dashInOutDischargedBlock" class="inout-group-block">
-                  <div class="sub-section-title" style="color:var(--warning);" id="dashDischargedTitle">Bệnh nhân ra (0)</div>
+                  <div class="sub-section-title" style="color:var(--warning);" id="dashDischargedTitle">Ra (0)</div>
                   <div id="dashboardDischargedList" class="inout-compact-grid"></div>
                 </div>
               </div>
@@ -260,10 +251,7 @@
             <!-- Panel 4: Today's Medication Changes -->
             <div class="card dash-panel panel-meds">
               <div class="card-header dash-panel-header">
-                <div>
-                  <h2 class="card-title">Bổ sung/Thu hồi thuốc</h2>
-                  <p class="card-sub">Thay đổi thuốc trong ngày kèm lý do</p>
-                </div>
+                <h2 class="card-title">Bổ sung/Thu hồi thuốc</h2>
                 <button class="btn btn-xs btn-panel-meds" data-goto="handover">Bàn giao →</button>
               </div>
               <div class="card-body dash-panel-body">
@@ -277,16 +265,16 @@
         <section class="view" id="view-patients">
           <div class="toolbar">
             <div class="search-box">
-              <input type="text" id="patientSearchInput" placeholder="Tìm theo họ tên, phòng, giường, chẩn đoán..." />
+              <input type="text" id="patientSearchInput" placeholder="Tìm tên, phòng, giường, chẩn đoán..." />
             </div>
             <div class="filter-pills" id="patientFilterPills">
               <button class="pill active" data-filter="all">Tất cả</button>
-              <button class="pill" data-filter="abnormal">Chỉ số bất thường</button>
-              <button class="pill" data-filter="nutrition_due">Đến hạn dinh dưỡng</button>
-              <button class="pill" data-filter="unmeasured">Chưa đo HA hôm nay</button>
-              <button class="pill" data-filter="medchanged">Có đổi thuốc hôm nay</button>
+              <button class="pill" data-filter="abnormal">Bất thường</button>
+              <button class="pill" data-filter="nutrition_due">Hạn DD</button>
+              <button class="pill" data-filter="unmeasured">Chưa đo HA</button>
+              <button class="pill" data-filter="medchanged">Đổi thuốc</button>
             </div>
-            <button type="button" class="btn btn-sm btn-secondary" id="btnPatientsExportVitals">Xuất / Copy DHST</button>
+            <button type="button" class="btn btn-sm btn-secondary" id="btnPatientsExportVitals">Copy DHST</button>
           </div>
 
           <div class="room-filter-bar hidden" id="roomFilterBar"></div>
@@ -321,14 +309,11 @@
             <button class="btn btn-act-handover" id="btnDetailAddTask">Bàn giao</button>
           </div>
 
-          <!-- Patient Rounding History (Y lệnh đã thêm cho người bệnh) -->
+          <!-- Patient Rounding History -->
           <div class="card dash-panel panel-rounds">
             <div class="card-header dash-panel-header">
-              <div>
-                <h2 class="card-title">Lịch sử Y lệnh Đi buồng của bệnh nhân</h2>
-                <p class="card-sub">DHST, chẩn đoán, thêm/bớt thuốc, XN/CLS, hội chẩn và kế hoạch ra viện</p>
-              </div>
-              <button class="btn btn-xs btn-primary" id="btnPatientHistoryNewRound">+ Ghi lượt đi buồng</button>
+              <h2 class="card-title">Y lệnh đi buồng</h2>
+              <button class="btn btn-xs btn-primary" id="btnPatientHistoryNewRound">+ Đi buồng</button>
             </div>
             <div class="card-body">
               <div id="patientRoundHistoryList" class="rounds-list"></div>
@@ -338,14 +323,11 @@
           <!-- Charts Section -->
           <div class="card dash-panel panel-charts">
             <div class="card-header dash-panel-header">
-              <div>
-                <h2 class="card-title">Biểu đồ xu hướng Huyết áp, Nhịp tim &amp; Đường huyết mao mạch</h2>
-                <p class="card-sub">Đánh dấu ngưỡng bất thường và các cữ xử trí đường huyết</p>
-              </div>
+              <h2 class="card-title">Biểu đồ xu hướng</h2>
               <div class="chart-range-tabs" id="chartRangeTabs">
-                <button class="pill active" data-days="7">7 ngày</button>
-                <button class="pill" data-days="14">14 ngày</button>
-                <button class="pill" data-days="30">30 ngày</button>
+                <button class="pill active" data-days="7">7N</button>
+                <button class="pill" data-days="14">14N</button>
+                <button class="pill" data-days="30">30N</button>
                 <button class="pill" data-days="all">Tất cả</button>
               </div>
             </div>
@@ -393,11 +375,8 @@
             <!-- Nutrition Tracking Card -->
             <div class="card dash-panel panel-nutrition">
               <div class="card-header dash-panel-header">
-                <div>
-                  <h2 class="card-title">Đánh giá dinh dưỡng &amp; Lịch nhắc</h2>
-                  <p class="card-sub">0–2đ (7N) · 3–4đ (5N) · 5–6đ (3N)</p>
-                </div>
-                <button class="btn btn-xs btn-panel-nutrition" id="btnNutritionCardAdd">+ Đánh giá mới</button>
+                <h2 class="card-title">Dinh dưỡng</h2>
+                <button class="btn btn-xs btn-panel-nutrition" id="btnNutritionCardAdd">+ Đánh giá</button>
               </div>
               <div class="card-body">
                 <div id="patientNutritionSummary" class="nutrition-summary-box"></div>
@@ -408,11 +387,8 @@
             <!-- Clinical Scores History Card -->
             <div class="card dash-panel panel-scores">
               <div class="card-header dash-panel-header">
-                <div>
-                  <h2 class="card-title">Lịch sử Thang điểm lâm sàng</h2>
-                  <p class="card-sub">PADUA, IMPROVE, Morse, Gút, VKDT, CHA₂DS₂-VASc, eGFR/BMI</p>
-                </div>
-                <button class="btn btn-xs btn-panel-scores" id="btnDetailOpenScores">Tính thang điểm</button>
+                <h2 class="card-title">Thang điểm đã chấm</h2>
+                <button class="btn btn-xs btn-panel-scores" id="btnDetailOpenScores">+ Tính điểm</button>
               </div>
               <div class="card-body">
                 <div id="patientScoreHistoryList" class="timeline-list"></div>
@@ -424,10 +400,7 @@
           <div class="two-col-grid">
             <div class="card dash-panel panel-meds">
               <div class="card-header dash-panel-header">
-                <div>
-                  <h2 class="card-title">Đơn thuốc hiện tại</h2>
-                  <p class="card-sub">Tự tổng hợp từ thuốc thêm trừ thuốc thu hồi</p>
-                </div>
+                <h2 class="card-title">Đơn thuốc hiện tại</h2>
                 <span class="pill-count" id="activeMedCount">0 thuốc</span>
               </div>
               <div class="card-body">
@@ -437,10 +410,7 @@
 
             <div class="card dash-panel panel-meds">
               <div class="card-header dash-panel-header">
-                <div>
-                  <h2 class="card-title">Lịch sử thêm &amp; thu hồi thuốc</h2>
-                  <p class="card-sub">Mọi điều chỉnh phác đồ kèm lý do</p>
-                </div>
+                <h2 class="card-title">Lịch sử thuốc</h2>
               </div>
               <div class="card-body">
                 <div id="medEventsList" class="timeline-list"></div>
@@ -451,11 +421,8 @@
           <!-- Glucose History Table -->
           <div class="card dash-panel panel-glucose">
             <div class="card-header dash-panel-header">
-              <div>
-                <h2 class="card-title">Nhật ký Đường máu mao mạch &amp; Xử trí</h2>
-                <p class="card-sub">Cữ 06:00, 11:00, 17:00, 21:00 hoặc bất kỳ (mmol/L)</p>
-              </div>
-              <button class="btn btn-xs btn-act-glucose" id="btnGlucoseTableAdd">+ Nhập đường máu</button>
+              <h2 class="card-title">Đường máu mao mạch</h2>
+              <button class="btn btn-xs btn-act-glucose" id="btnGlucoseTableAdd">+ Nhập ĐM</button>
             </div>
             <div class="card-body table-wrap">
               <table class="data-table compact-data-table">
@@ -478,10 +445,7 @@
           <!-- Vitals History Table -->
           <div class="card dash-panel panel-vitals">
             <div class="card-header dash-panel-header">
-              <div>
-                <h2 class="card-title">Nhật ký Sinh hiệu (HA, Mạch, NT, SpO2, Nhiệt độ)</h2>
-                <p class="card-sub">Ghi nhận nhiều lần trong ngày kèm phân loại mức độ</p>
-              </div>
+              <h2 class="card-title">Nhật ký DHST</h2>
             </div>
             <div class="card-body table-wrap">
               <table class="data-table compact-data-table">
@@ -509,16 +473,16 @@
         <section class="view" id="view-rounds">
           <div class="handover-toolbar handover-toolbar-compact card">
             <div class="handover-date-group">
-              <label for="roundsDateInput"><strong>Ngày đi buồng:</strong></label>
+              <label for="roundsDateInput"><strong>Ngày:</strong></label>
               <input type="date" id="roundsDateInput" />
               <button class="btn btn-xs btn-outline" id="btnRoundsToday">Hôm nay</button>
-              <button class="btn btn-sm btn-primary" id="btnRoundsNewEntry">+ Đi buồng bệnh nhân</button>
+              <button class="btn btn-sm btn-primary" id="btnRoundsNewEntry">+ Đi buồng</button>
             </div>
             <div class="handover-meta-group">
-              <button class="btn btn-sm btn-act-vitals" id="btnRoundsExportVitals">Xuất / Copy DHST</button>
-              <button class="btn btn-sm btn-top-addpt" id="btnCopyAllRounds">Copy toàn bộ y lệnh</button>
-              <button class="btn btn-sm btn-panel-handover" id="btnExportRoundsDoc">Xuất Y lệnh (.doc)</button>
-              <button class="btn btn-sm btn-outline" id="btnPrintRounds">In / PDF</button>
+              <button class="btn btn-sm btn-act-vitals" id="btnRoundsExportVitals">Copy DHST</button>
+              <button class="btn btn-sm btn-top-addpt" id="btnCopyAllRounds">Copy y lệnh</button>
+              <button class="btn btn-sm btn-panel-handover" id="btnExportRoundsDoc">Word (.doc)</button>
+              <button class="btn btn-sm btn-outline" id="btnPrintRounds">PDF</button>
               <button class="btn btn-sm btn-outline" id="btnExportRoundsCsv">CSV</button>
             </div>
           </div>
@@ -526,10 +490,10 @@
           <div class="rounds-summary-bar card">
             <div id="roundsSummaryStats" class="rounds-stats-text"></div>
             <div class="filter-pills" id="roundsHisFilter">
-              <button class="pill active" data-his-filter="actionable">Có y lệnh / Diễn biến</button>
-              <button class="pill" data-his-filter="pending">Chưa nhập HIS</button>
-              <button class="pill" data-his-filter="entered">Đã nhập HIS</button>
-              <button class="pill" data-his-filter="all">Tất cả lượt khám</button>
+              <button class="pill active" data-his-filter="actionable">Có y lệnh</button>
+              <button class="pill" data-his-filter="pending">Chưa HIS</button>
+              <button class="pill" data-his-filter="entered">Đã HIS</button>
+              <button class="pill" data-his-filter="all">Tất cả</button>
             </div>
           </div>
 
@@ -540,14 +504,14 @@
         <section class="view" id="view-handover">
           <div class="handover-toolbar handover-toolbar-compact card">
             <div class="handover-date-group">
-              <label for="handoverDateInput"><strong>Ngày bàn giao:</strong></label>
+              <label for="handoverDateInput"><strong>Ngày:</strong></label>
               <input type="date" id="handoverDateInput" />
               <button class="btn btn-xs btn-outline" id="btnHandoverToday">Hôm nay</button>
             </div>
             <div class="handover-meta-group">
-              <input type="text" id="handoverShiftInput" placeholder="Ca trực / Người lập (VD: BS. Minh — Ca sáng)" />
-              <button class="btn btn-sm btn-primary" id="btnPrintHandover">In phiếu bàn giao (PDF)</button>
-              <button class="btn btn-sm btn-top-addpt" id="btnExportHandoverCsv">Xuất CSV ngày này</button>
+              <input type="text" id="handoverShiftInput" placeholder="Ca trực / Người lập" />
+              <button class="btn btn-sm btn-primary" id="btnPrintHandover">In PDF</button>
+              <button class="btn btn-sm btn-top-addpt" id="btnExportHandoverCsv">CSV</button>
             </div>
           </div>
 
@@ -556,24 +520,21 @@
             <!-- Panel 1: Tasks & Handover Checklist -->
             <div class="card dash-panel panel-handover">
               <div class="card-header dash-panel-header">
-                <div>
-                  <h2 class="card-title">Công việc &amp; Dặn dò bàn giao</h2>
-                  <p class="card-sub">Tích chọn để trích xuất ra 1 file bàn giao chung</p>
-                </div>
+                <h2 class="card-title">Bàn giao trong ngày</h2>
                 <button class="btn btn-xs btn-panel-handover" id="btnAddHandoverTask">+ Thêm việc</button>
               </div>
               <div class="card-body dash-panel-body handover-panel-body">
                 <div class="handover-filter-pills" id="handoverCatFilter"></div>
                 <div class="handover-export-bar handover-export-compact" id="handoverSelectionBar">
                   <div class="btn-group">
-                    <button type="button" class="btn btn-xs btn-outline" id="btnSelectAllTasks">Chọn tất cả</button>
+                    <button type="button" class="btn btn-xs btn-outline" id="btnSelectAllTasks">Tất cả</button>
                     <button type="button" class="btn btn-xs btn-outline" id="btnSelectPendingTasks">Chưa xong</button>
                     <button type="button" class="btn btn-xs btn-outline" id="btnClearSelectedTasks">Bỏ chọn</button>
-                    <span class="pill-count" id="selectedHandoverCount">Đã chọn: 0</span>
+                    <span class="pill-count" id="selectedHandoverCount">0</span>
                   </div>
                   <div class="btn-group">
-                    <button type="button" class="btn btn-xs btn-panel-handover" id="btnExportSelectedDoc">Xuất file (.doc)</button>
-                    <button type="button" class="btn btn-xs btn-top-addpt" id="btnPrintSelectedHandover">In / PDF</button>
+                    <button type="button" class="btn btn-xs btn-panel-handover" id="btnExportSelectedDoc">Word (.doc)</button>
+                    <button type="button" class="btn btn-xs btn-top-addpt" id="btnPrintSelectedHandover">PDF</button>
                     <button type="button" class="btn btn-xs btn-outline" id="btnExportSelectedCsv">CSV</button>
                   </div>
                 </div>
@@ -584,15 +545,12 @@
             <!-- Panel 2: Daily Medication Changes -->
             <div class="card dash-panel panel-meds">
               <div class="card-header dash-panel-header">
-                <div>
-                  <h2 class="card-title">Thuốc thêm &amp; Thu hồi trong ngày</h2>
-                  <p class="card-sub">Tự động gom từ tất cả bệnh nhân kèm lý do</p>
-                </div>
+                <h2 class="card-title">Thuốc thêm &amp; Thu hồi</h2>
               </div>
               <div class="card-body dash-panel-body handover-panel-body">
-                <div class="handover-med-subhead sub-add">+ Thuốc mới thêm / bàn giao</div>
+                <div class="handover-med-subhead sub-add">+ Thêm</div>
                 <div id="handoverAddedMeds" class="compact-list"></div>
-                <div class="handover-med-subhead sub-withdraw" style="margin-top:12px;">− Thuốc thu hồi / ngưng dùng</div>
+                <div class="handover-med-subhead sub-withdraw" style="margin-top:12px;">− Thu hồi</div>
                 <div id="handoverWithdrawnMeds" class="compact-list"></div>
               </div>
             </div>
@@ -600,10 +558,7 @@
             <!-- Panel 3: Nutrition due on handover date -->
             <div class="card dash-panel panel-nutrition">
               <div class="card-header dash-panel-header">
-                <div>
-                  <h2 class="card-title">Đánh giá lại dinh dưỡng</h2>
-                  <p class="card-sub">Đến hạn, quá hạn hoặc chưa đánh giá</p>
-                </div>
+                <h2 class="card-title">Đến hạn dinh dưỡng</h2>
               </div>
               <div class="card-body dash-panel-body handover-panel-body">
                 <div id="handoverNutritionDue" class="priority-list"></div>
@@ -616,10 +571,7 @@
             <!-- Panel 4: Daily Glucose Summary Table -->
             <div class="card dash-panel panel-glucose">
               <div class="card-header dash-panel-header">
-                <div>
-                  <h2 class="card-title">Đường máu mao mạch &amp; Xử trí</h2>
-                  <p class="card-sub">Các cữ 06h, 11h, 17h, 21h, bất kỳ (mmol/L)</p>
-                </div>
+                <h2 class="card-title">Đường máu trong ngày</h2>
               </div>
               <div class="card-body dash-panel-body table-wrap">
                 <table class="data-table compact-data-table">
@@ -641,10 +593,7 @@
             <!-- Panel 5: Daily Vitals Summary Table -->
             <div class="card dash-panel panel-vitals">
               <div class="card-header dash-panel-header">
-                <div>
-                  <h2 class="card-title">Tổng hợp theo dõi DHST trong ngày</h2>
-                  <p class="card-sub">HA/nhịp tim, cảnh báo và đơn thuốc đang dùng</p>
-                </div>
+                <h2 class="card-title">DHST trong ngày</h2>
               </div>
               <div class="card-body dash-panel-body table-wrap">
                 <table class="data-table compact-data-table">
@@ -668,9 +617,9 @@
         <section class="view" id="view-scores">
           <div class="scores-top-bar card">
             <div class="scores-patient-picker">
-              <label for="scorePatientSelect"><strong>Gắn với bệnh nhân (tùy chọn):</strong></label>
+              <label for="scorePatientSelect"><strong>Bệnh nhân:</strong></label>
               <select id="scorePatientSelect"></select>
-              <span class="muted" id="scorePatientAutoHint">Chọn bệnh nhân để tự điền tuổi, giới tính và lưu kết quả vào hồ sơ.</span>
+              <span class="muted hidden" id="scorePatientAutoHint"></span>
             </div>
           </div>
 
@@ -1651,6 +1600,6 @@
   <script src="storage.js?v=25"></script>
   <script src="charts.js"></script>
   <script src="scores.js"></script>
-  <script src="app.js?v=26"></script>
+  <script src="app.js?v=27"></script>
 </body>
 </html>
