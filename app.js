@@ -360,15 +360,15 @@
   function formatRoomBed(pt) {
     if (!pt) return "";
     const parts = [];
-    if (pt.room && pt.room.trim()) {
-      const r = pt.room.trim();
-      parts.push(/^p(\.|hòng)/i.test(r) ? r : `Phòng ${r}`);
-    }
     const effBed = getPatientEffectiveBed(pt);
     if (effBed) {
       parts.push(/^g(\.|iường)/i.test(effBed) ? effBed : `Giường ${effBed}`);
     }
-    if (parts.length > 0) return parts.join(" · ");
+    if (pt.room && pt.room.trim()) {
+      const r = pt.room.trim();
+      parts.push(/^p(\.|hòng)/i.test(r) ? r : `Phòng ${r}`);
+    }
+    if (parts.length > 0) return parts.join(" - ");
     return pt.code || "";
   }
 
@@ -397,15 +397,15 @@
   function formatRoomBedCompact(pt) {
     if (!pt) return "";
     const parts = [];
-    if (pt.room && pt.room.trim()) {
-      const r = pt.room.trim().replace(/^(phòng|p\.?)\s*/i, "").trim();
-      parts.push(r ? `P.${r}` : pt.room.trim());
-    }
     const effBed = getPatientEffectiveBed(pt);
     if (effBed) {
       parts.push(`G${effBed}`);
     }
-    return parts.length > 0 ? parts.join(" · ") : pt.code || "";
+    if (pt.room && pt.room.trim()) {
+      const r = pt.room.trim().replace(/^(phòng|p\.?)\s*/i, "").trim();
+      parts.push(r ? `P.${r}` : pt.room.trim());
+    }
+    return parts.length > 0 ? parts.join(" - ") : pt.code || "";
   }
 
   function severityBadgeHtml(evalRes) {
@@ -501,6 +501,20 @@
         return parts.length === 3 ? `${parts[2]}/${parts[1]}` : iso;
       })
       .join(", ");
+  }
+
+  function genderBadgeHtml(gender, withLabel) {
+    const g = String(gender || "").trim();
+    if (!g) return "";
+    if (/^nam$/i.test(g)) {
+      const svg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="14" r="5.5"/><line x1="14" y1="10" x2="20.5" y2="3.5"/><polyline points="15 3.5 20.5 3.5 20.5 9"/></svg>`;
+      return `<span class="gender-badge gender-male" title="Nam" aria-label="Nam">${svg}${withLabel ? `<span>Nam</span>` : ""}</span>`;
+    }
+    if (/^nữ$|^nu$/i.test(g)) {
+      const svg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8.5" r="5.5"/><line x1="12" y1="14" x2="12" y2="21.5"/><line x1="8.5" y1="18.2" x2="15.5" y2="18.2"/></svg>`;
+      return `<span class="gender-badge gender-female" title="Nữ" aria-label="Nữ">${svg}${withLabel ? `<span>Nữ</span>` : ""}</span>`;
+    }
+    return `<span class="gender-badge gender-other" title="${esc(g)}">${esc(g)}</span>`;
   }
 
   function formatStayDuration(isoDate, todayIso) {
@@ -980,6 +994,7 @@
       medsEl.innerHTML = todayMeds
         .map((ev) => {
           const pt = getPatientById(ev.patientId);
+          const rb = pt ? formatRoomBedCompact(pt) : "";
           const isAdd = ev.action === "ADD";
           const hisDone = isMedEventHisEntered(ev);
           const cleanNote = (ev.note || "").replace(/^Ngày (chỉ định|thu hồi):\s*/i, "");
@@ -992,7 +1007,7 @@
                   <strong>${esc(ev.medName)}</strong>${ev.dosage ? ` <span class="muted">(${esc(ev.dosage)})</span>` : ""}
                   ${ev.source ? `<span class="badge badge-info">${esc(ev.source)}</span>` : ""}
                 </div>
-                <div class="med-meta"><strong>${esc(pt ? pt.name : "Đã xóa")}</strong> · ${esc(ev.time || "")}${ev.reason ? ` · ${esc(ev.reason)}` : ""}${cleanNote ? ` · ${esc(cleanNote)}` : ""}</div>
+                <div class="med-meta"><strong>${esc(pt ? pt.name : "Đã xóa")}</strong>${rb ? ` <span class="bed-pill bed-pill-inline">${esc(rb)}</span>` : ""} · ${esc(ev.time || "")}${ev.reason ? ` · ${esc(ev.reason)}` : ""}${cleanNote ? ` · ${esc(cleanNote)}` : ""}</div>
               </div>
               <div class="med-card-actions">
                 ${medHisCheckBadgeHtml(hisDone, ev.id)}
@@ -1291,7 +1306,7 @@
                 <td class="ward-cell-bed" style="width:46px;"><span class="bed-pill${isSharedBed ? " bed-shared" : ""}"${isSharedBed ? ` title="Nằm ghép giường ${esc(bedTxt.split(".")[0])}"` : ""}>${esc(bedTxt)}</span></td>
                 <td class="ward-cell-patient" style="min-width:142px;">
                   <div class="ward-patient-name" data-open-patient="${esc(p.id)}">${patientPrefixBadgesHtml(p)}${esc(p.name)}</div>
-                  <div class="ward-sub">${esc(p.gender || "")}${p.birthYear ? " · " + esc(getAgeDisplay(p.birthYear)) : ""}</div>
+                  <div class="ward-sub">${genderBadgeHtml(p.gender, false)}${p.birthYear ? `<span>${esc(getAgeDisplay(p.birthYear))}</span>` : ""}</div>
                   ${patientStayBadgeHtml(p, today)}
                 </td>
                 <td class="ward-cell-diag" style="min-width:145px;">
@@ -1406,9 +1421,9 @@
       <div>
         <div class="hero-title">${patientPrefixBadgesHtml(pt)}${esc(pt.name)} ${severityBadgeHtml(latestEval)}</div>
         <div class="hero-meta-row">
-          <span><strong>Phòng:</strong> ${esc(pt.room || "—")}</span>
           <span><strong>Giường:</strong> ${esc(getPatientEffectiveBed(pt) || "—")}</span>
-          <span><strong>Giới:</strong> ${esc(pt.gender || "—")}</span>
+          <span><strong>Phòng:</strong> ${esc(pt.room || "—")}</span>
+          <span><strong>Giới:</strong> ${genderBadgeHtml(pt.gender, true) || "—"}</span>
           <span><strong>Năm sinh:</strong> ${esc(getAgeDisplay(pt.birthYear) || "—")}</span>
           ${pt.admissionDate ? `<span><strong>Vào viện:</strong> ${S.formatDateVN(pt.admissionDate)} (${esc(formatStayDuration(pt.admissionDate, today))})</span>` : ""}
           ${pt.deptAdmissionDate ? `<span><strong>Vào khoa:</strong> ${S.formatDateVN(pt.deptAdmissionDate)} (${esc(formatStayDuration(pt.deptAdmissionDate, today))})</span>` : ""}
@@ -1787,8 +1802,8 @@
     const rbCompact = pt ? formatRoomBedCompact(pt) : "";
     const headerLeft = showPatientHeader
       ? `<div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
-           ${rbCompact ? `<span class="bed-pill">${esc(rbCompact)}</span>` : ""}
            <strong style="font-size:15px;cursor:pointer;" data-open-patient="${esc(r.patientId)}">${patientPrefixBadgesHtml(pt)}${esc(pt ? pt.name : "Đã xóa")}</strong>
+           ${rbCompact ? `<span class="bed-pill">${esc(rbCompact)}</span>` : ""}
            <span class="muted">${esc(r.time || formatShortDateVN(r.date))}</span>
            ${tagsStrip}
          </div>`
@@ -2264,7 +2279,7 @@
     const rb = formatRoomBed(pt);
     const hasAllergy = pt.allergy && pt.allergy.trim() && !/^không/i.test(pt.allergy.trim());
     strip.innerHTML = `
-      <div><strong>${esc(pt.name)}</strong>${rb ? ` (${esc(rb)})` : ""} · ${esc(pt.gender || "")}${pt.birthYear ? ` · ${esc(getAgeDisplay(pt.birthYear))}` : ""}</div>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><strong>${esc(pt.name)}</strong>${rb ? ` (${esc(rb)})` : ""} ${genderBadgeHtml(pt.gender, false)}${pt.birthYear ? ` <span>${esc(getAgeDisplay(pt.birthYear))}</span>` : ""}</div>
       <div><strong>CĐ chính:</strong> ${esc(pt.diagnosis || "—")}${pt.secondaryDiagnosis ? ` · <strong>CĐ phụ:</strong> ${esc(pt.secondaryDiagnosis)}` : ""}</div>
       <div><strong>Đơn hiện tại (${activeMeds.length}):</strong> ${activeMeds.length ? activeMeds.map((m) => esc(m.medName)).join(", ") : "Chưa có"}${hasAllergy ? ` · <strong style="color:var(--danger);">Dị ứng: ${esc(pt.allergy)}</strong>` : ""}</div>
     `;
@@ -2347,8 +2362,8 @@
     const sel = $("roundPatientSelect");
     sel.innerHTML = ordered
       .map((p) => {
-        const rb = formatRoomBed(p);
-        return `<option value="${esc(p.id)}" ${p.id === targetId ? "selected" : ""}>${rb ? `[${esc(rb)}] ` : ""}${esc(p.name)}</option>`;
+        const rb = formatRoomBedCompact(p);
+        return `<option value="${esc(p.id)}" ${p.id === targetId ? "selected" : ""}>${esc(p.name)}${rb ? ` - ${esc(rb)}` : ""}</option>`;
       })
       .join("");
 
@@ -3208,15 +3223,15 @@
       `<option value="">— Không gắn bệnh nhân (tính nhanh độc lập) —</option>` +
       ordered
         .map((p) => {
-          const rb = formatRoomBed(p);
-          return `<option value="${esc(p.id)}" ${p.id === state.scorePatientId ? "selected" : ""}>${rb ? `[${esc(rb)}] ` : ""}${esc(p.name)}</option>`;
+          const rb = formatRoomBedCompact(p);
+          return `<option value="${esc(p.id)}" ${p.id === state.scorePatientId ? "selected" : ""}>${esc(p.name)}${rb ? ` - ${esc(rb)}` : ""}</option>`;
         })
         .join("");
 
     const pt = state.scorePatientId ? getPatientById(state.scorePatientId) : null;
     const hintEl = $("scorePatientAutoHint");
-    hintEl.textContent = pt
-      ? `Đang gắn: ${pt.name} (${pt.gender || "—"}${pt.birthYear ? ` · ${getAgeDisplay(pt.birthYear)}` : ""})`
+    hintEl.innerHTML = pt
+      ? `Đang gắn: <strong>${esc(pt.name)}</strong> ${genderBadgeHtml(pt.gender, false)}${pt.birthYear ? ` · ${esc(getAgeDisplay(pt.birthYear))}` : ""}`
       : "";
     hintEl.classList.toggle("hidden", !pt);
 
