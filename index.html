@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="styles.css?v=29" />
+  <link rel="stylesheet" href="styles.css?v=31" />
 </head>
 <body>
   <!-- AUTH LOGIN GATE (Shown automatically when Supabase Cloud is configured and user is not logged in) -->
@@ -274,7 +274,10 @@
               <button class="pill" data-filter="unmeasured">Chưa đo HA</button>
               <button class="pill" data-filter="medchanged">Đổi thuốc</button>
             </div>
-            <button type="button" class="btn btn-sm btn-secondary" id="btnPatientsExportVitals">Copy DHST</button>
+            <div class="btn-group">
+              <button type="button" class="btn btn-sm btn-primary" id="btnPatientsImportWord">Nhập Word</button>
+              <button type="button" class="btn btn-sm btn-secondary" id="btnPatientsExportVitals">Copy DHST</button>
+            </div>
           </div>
 
           <div class="room-filter-bar hidden" id="roomFilterBar"></div>
@@ -287,6 +290,7 @@
           <div class="detail-header-bar">
             <button class="btn btn-outline btn-sm" id="btnBackToPatients">← Quay lại danh sách</button>
             <div class="detail-header-actions">
+              <button class="btn btn-primary btn-sm" id="btnDetailImportWord">Nhập Word</button>
               <button class="btn btn-outline btn-sm" id="btnEditCurrentPatient">Sửa thông tin</button>
               <button class="btn btn-outline btn-sm" id="btnPrintPatientSheet">In phiếu (PDF)</button>
               <button class="btn btn-outline btn-sm" id="btnExportPatientCsv">Xuất CSV</button>
@@ -806,6 +810,16 @@
                 </div>
               </div>
               <div class="card-body stack-gap">
+                <div class="export-row">
+                  <div>
+                    <strong>Nhập DHST &amp; Đường máu từ file Word (.doc / .docx)</strong>
+                    <p class="muted">Quét bảng từ file mẫu .doc / .docx hoặc dán trực tiếp từ Word để nhập hàng loạt vào từng bệnh nhân.</p>
+                  </div>
+                  <div class="btn-group">
+                    <button class="btn btn-outline btn-sm" id="btnReportsDownloadWordTpl">Tải mẫu .doc</button>
+                    <button class="btn btn-primary btn-sm" id="btnReportsImportWord">Nhập Word</button>
+                  </div>
+                </div>
                 <div class="export-row">
                   <div>
                     <strong>Tải file sao lưu toàn bộ dữ liệu</strong>
@@ -1612,6 +1626,87 @@
     </div>
   </div>
 
+  <!-- 11. Import Vitals & Capillary Glucose from Word (.doc / .docx) Modal -->
+  <div class="modal-backdrop hidden" id="wordImportModal">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="wordImportModalTitle">Nhập DHST &amp; Đường máu từ file Word (.doc / .docx)</h3>
+          <p class="muted">Quét tự động bảng Huyết áp – Mạch – DHST và Đường máu mao mạch theo mẫu chuẩn</p>
+        </div>
+        <button class="icon-btn" data-close-modal="wordImportModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="wordImportTargetBanner" class="live-alert normal hidden" style="margin-bottom:10px;"></div>
+
+        <div class="word-import-topbar">
+          <div class="form-group" style="width:155px;margin:0;">
+            <label for="wordImportDateInput">Ngày mặc định</label>
+            <input type="date" id="wordImportDateInput" />
+          </div>
+          <div class="word-import-tpl-actions">
+            <button type="button" class="btn btn-sm btn-secondary" id="btnDownloadWordTplWard">Tải mẫu .doc (BN hiện tại)</button>
+            <button type="button" class="btn btn-sm btn-outline" id="btnDownloadWordTplBlank">Tải mẫu .doc trống</button>
+          </div>
+        </div>
+
+        <div class="word-import-dropzone" id="wordImportDropzone">
+          <input type="file" id="wordImportFileInput" accept=".doc,.docx,.htm,.html,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden />
+          <div class="word-drop-main">
+            <strong>Chọn hoặc kéo thả file Word (.doc / .docx)</strong>
+            <span class="muted" id="wordImportFileStatus">Hỗ trợ file .doc mẫu, .docx, Word 97–2003 (.doc) — tự tách bảng DHST &amp; Đường máu</span>
+          </div>
+          <button type="button" class="btn btn-sm btn-primary" id="btnPickWordFile">Chọn file Word</button>
+        </div>
+
+        <details class="word-paste-details" id="wordImportPasteDetails">
+          <summary>Hoặc dán bảng trực tiếp từ Word / Excel (Ctrl+V)</summary>
+          <div class="word-paste-body">
+            <div id="wordImportPasteBox" class="word-paste-box" contenteditable="true" data-placeholder="Bấm vào đây rồi nhấn Ctrl+V (hoặc dán trên điện thoại) để dán trực tiếp bảng từ Word / Excel..."></div>
+            <div class="btn-group" style="margin-top:6px;">
+              <button type="button" class="btn btn-xs btn-primary" id="btnParseWordPaste">Quét dữ liệu đã dán</button>
+              <button type="button" class="btn btn-xs btn-outline" id="btnClearWordPaste">Xóa ô dán</button>
+            </div>
+          </div>
+        </details>
+
+        <div id="wordImportAlert" class="live-alert hidden" style="margin-top:10px;"></div>
+
+        <div id="wordImportPreviewWrap" class="word-preview-wrap hidden">
+          <div class="word-preview-bar">
+            <div id="wordImportSummary" class="word-preview-summary"></div>
+            <div class="btn-group">
+              <button type="button" class="btn btn-xs btn-outline" id="btnWordImportSelectAll">Chọn hợp lệ</button>
+              <button type="button" class="btn btn-xs btn-outline" id="btnWordImportDeselectAll">Bỏ chọn</button>
+            </div>
+          </div>
+          <div class="table-wrap word-preview-table-wrap">
+            <table class="data-table compact-data-table">
+              <thead>
+                <tr>
+                  <th style="width:36px;">Chọn</th>
+                  <th>Bệnh nhân</th>
+                  <th style="width:66px;">Loại</th>
+                  <th style="width:105px;">Thời gian</th>
+                  <th>Chỉ số &amp; Đánh giá</th>
+                  <th>Xử trí / Ghi chú</th>
+                </tr>
+              </thead>
+              <tbody id="wordImportPreviewBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between;flex-wrap:wrap;">
+        <span class="muted" id="wordImportFooterHint">Kiểm tra bảng xem trước rồi bấm Nhập để lưu vào từng bệnh nhân.</span>
+        <div class="btn-group">
+          <button type="button" class="btn btn-outline" data-close-modal="wordImportModal">Hủy</button>
+          <button type="button" class="btn btn-primary" id="btnConfirmWordImport" disabled>Nhập bản ghi đã chọn</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast notifications -->
   <div class="toast-container" id="toastContainer"></div>
 
@@ -1622,6 +1717,7 @@
   <script src="storage.js?v=28"></script>
   <script src="charts.js?v=28"></script>
   <script src="scores.js?v=28"></script>
-  <script src="app.js?v=30"></script>
+  <script src="word-import.js?v=31"></script>
+  <script src="app.js?v=31"></script>
 </body>
 </html>

@@ -13,6 +13,7 @@
   const S = window.MedTrackStorage;
   const C = window.MedTrackCharts;
   const SC = window.DiBuongScores;
+  const WI = window.DiBuongWordImport;
   const SHIFT_AUTHOR_KEY = "medtrack_shift_author_v1";
   const SIDEBAR_COLLAPSED_KEY = "dibuong_sidebar_collapsed_v1";
 
@@ -148,6 +149,12 @@
     scorePatientId: "",
     scoreCheckedIds: new Set(),
     exportVitalsSession: "Sáng",
+    wordImport: {
+      fixedPatientId: "",
+      records: [],
+      lastTables: null,
+      lastSourceLabel: "",
+    },
   };
 
   // DOM helpers
@@ -4220,6 +4227,331 @@
       .forEach((btn) => btn.classList.toggle("active", btn.dataset.evSession === state.exportVitalsSession));
   }
 
+  // =========================================================================
+  // WORD (.doc / .docx) CLINICAL IMPORTER & LIVE TEMPLATE GENERATOR
+  // =========================================================================
+  function downloadWordImportTemplate(mode) {
+    if (!WI) return;
+    const dateISO = ($("wordImportDateInput") && $("wordImportDateInput").value) || S.formatDateISO(new Date());
+    const fixedPt = state.wordImport.fixedPatientId ? getPatientById(state.wordImport.fixedPatientId) : null;
+
+    if (mode === "blank") {
+      const inner = WI.buildWordTemplateInnerHtml(null, { dateISO, getEffectiveBedFn: getPatientEffectiveBed });
+      S.downloadDoc(`Mau_Nhap_DHST_DuongMau_Trong.doc`, "Mẫu nhập DHST & Đường máu", inner);
+      showToast("Đã tải file mẫu .doc trống.");
+      return;
+    }
+
+    if (fixedPt) {
+      const inner = WI.buildWordTemplateInnerHtml([fixedPt], {
+        dateISO,
+        singlePatient: true,
+        getEffectiveBedFn: getPatientEffectiveBed,
+      });
+      const safeName = fixedPt.name.replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 32);
+      S.downloadDoc(`Mau_Nhap_${safeName}_${dateISO}.doc`, `Mẫu nhập — ${fixedPt.name}`, inner);
+      showToast(`Đã tải mẫu .doc cho ${fixedPt.name}.`);
+      return;
+    }
+
+    const ordered = getPatientsSortedByWard();
+    const inner = WI.buildWordTemplateInnerHtml(ordered, {
+      dateISO,
+      singlePatient: false,
+      getEffectiveBedFn: getPatientEffectiveBed,
+    });
+    S.downloadDoc(`Mau_Nhap_DHST_DuongMau_${dateISO}.doc`, `Mẫu nhập DHST & Đường máu (${S.formatDateVN(dateISO)})`, inner);
+    showToast(ordered.length ? `Đã tải mẫu .doc có sẵn ${ordered.length} bệnh nhân hiện tại.` : "Đã tải file mẫu .doc.");
+  }
+
+  function showWordImportAlert(msg, severity) {
+    const el = $("wordImportAlert");
+    if (!el) return;
+    if (!msg) {
+      el.classList.add("hidden");
+      return;
+    }
+    el.className = `live-alert ${severity || "warning"}`;
+    el.textContent = msg;
+    el.classList.remove("hidden");
+  }
+
+  function openWordImportModal(fixedPatientId) {
+    const targetId = fixedPatientId || "";
+    state.wordImport.fixedPatientId = targetId;
+    state.wordImport.records = [];
+    state.wordImport.lastTables = null;
+    state.wordImport.lastSourceLabel = "";
+
+    $("wordImportDateInput").value = S.formatDateISO(new Date());
+    $("wordImportFileInput").value = "";
+    $("wordImportFileStatus").textContent = "Hỗ trợ file .doc mẫu, .docx, Word 97–2003 (.doc) — tự tách bảng DHST & Đường máu";
+    $("wordImportPasteBox").innerHTML = "";
+    $("wordImportPasteDetails").open = false;
+    $("wordImportPreviewWrap").classList.add("hidden");
+    $("wordImportPreviewBody").innerHTML = "";
+    $("btnConfirmWordImport").disabled = true;
+    $("btnConfirmWordImport").textContent = "Nhập bản ghi đã chọn";
+    showWordImportAlert("", "");
+
+    const banner = $("wordImportTargetBanner");
+    const fixedPt = targetId ? getPatientById(targetId) : null;
+    if (fixedPt) {
+      const rb = formatRoomBedCompact(fixedPt);
+      banner.innerHTML = `Đang nhập cho bệnh nhân: <strong>${esc(fixedPt.name)}</strong>${rb ? ` (${esc(rb)})` : ""} — các dòng không ghi tên/giường sẽ tự gắn vào hồ sơ này.`;
+      banner.classList.remove("hidden");
+      $("btnDownloadWordTplWard").textContent = "Tải mẫu .doc (BN này)";
+    } else {
+      banner.classList.add("hidden");
+      $("btnDownloadWordTplWard").textContent = "Tải mẫu .doc (BN hiện tại)";
+    }
+
+    openModal("wordImportModal");
+  }
+
+  function processWordImportTables(tables, sourceLabel) {
+    if (!WI) return;
+    state.wordImport.lastTables = tables;
+    state.wordImport.lastSourceLabel = sourceLabel || "";
+
+    if (!tables || tables.length === 0) {
+      state.wordImport.records = [];
+      $("wordImportPreviewWrap").classList.add("hidden");
+      $("btnConfirmWordImport").disabled = true;
+      showWordImportAlert("Không tìm thấy bảng dữ liệu nào trong file/nội dung vừa chọn. Hãy dùng file mẫu .doc quy ước hoặc kiểm tra lại tiêu đề cột (Huyết áp, Mạch, Đường máu, 06:00...).", "danger");
+      return;
+    }
+
+    const defaultDate = $("wordImportDateInput").value || S.formatDateISO(new Date());
+    const parsed = WI.parseClinicalTables(tables, state.db, {
+      defaultDate,
+      fixedPatientId: state.wordImport.fixedPatientId,
+      getEffectiveBedFn: getPatientEffectiveBed,
+    });
+
+    state.wordImport.records = parsed.records;
+
+    if (parsed.records.length === 0) {
+      $("wordImportPreviewWrap").classList.add("hidden");
+      $("btnConfirmWordImport").disabled = true;
+      showWordImportAlert(
+        parsed.recognizedTables === 0
+          ? `Tìm thấy ${parsed.totalTables} bảng nhưng chưa khớp cột chuẩn (Huyết áp / Mạch / Đường máu / 06:00–21:00).`
+          : `Đã nhận diện ${parsed.recognizedTables} bảng mẫu nhưng chưa có dòng chỉ số hợp lệ nào được điền.`,
+        "warning"
+      );
+      return;
+    }
+
+    const unmatched = parsed.records.filter((r) => !r.patientId).length;
+    if (unmatched > 0) {
+      showWordImportAlert(`Có ${unmatched} dòng chưa tự khớp bệnh nhân (tô nền vàng) — bác sĩ chọn nhanh bệnh nhân ở cột Bệnh nhân để nhập hoặc bỏ tích để bỏ qua.`, "warning");
+    } else {
+      showWordImportAlert("", "");
+    }
+
+    renderWordImportPreview();
+  }
+
+  async function handleWordImportFile(file) {
+    if (!file || !WI) return;
+    $("wordImportFileStatus").textContent = `Đang đọc: ${file.name}...`;
+    showWordImportAlert("", "");
+    try {
+      const res = await WI.extractTablesFromFile(file);
+      const fmtLabels = {
+        docx: ".docx",
+        "doc-html": ".doc (HTML)",
+        "doc-binary": ".doc (Word 97–2003)",
+        "word-xml": ".doc (Word XML)",
+        text: "Văn bản bảng",
+      };
+      $("wordImportFileStatus").textContent = `Đã quét: ${file.name} (${fmtLabels[res.format] || res.format} · ${res.tables.length} bảng)`;
+      processWordImportTables(res.tables, file.name);
+    } catch (err) {
+      console.error("Word import error:", err);
+      $("wordImportFileStatus").textContent = `Lỗi đọc file: ${file.name}`;
+      state.wordImport.records = [];
+      $("wordImportPreviewWrap").classList.add("hidden");
+      $("btnConfirmWordImport").disabled = true;
+      showWordImportAlert(err && err.message ? err.message : "Không thể đọc file Word này. Thử lưu lại dưới dạng .docx hoặc dán trực tiếp bảng từ Word.", "danger");
+    }
+  }
+
+  function renderWordImportPreview() {
+    const recs = state.wordImport.records || [];
+    const wrap = $("wordImportPreviewWrap");
+    const body = $("wordImportPreviewBody");
+    const btnConfirm = $("btnConfirmWordImport");
+
+    if (recs.length === 0) {
+      wrap.classList.add("hidden");
+      btnConfirm.disabled = true;
+      btnConfirm.textContent = "Nhập bản ghi đã chọn";
+      return;
+    }
+
+    wrap.classList.remove("hidden");
+    const orderedPts = getPatientsSortedByWard();
+    const ptOptionsBase = orderedPts
+      .map((p) => {
+        const rb = formatRoomBedCompact(p);
+        return { id: p.id, label: `${p.name}${rb ? ` - ${rb}` : ""}` };
+      });
+
+    let vitalCount = 0;
+    let glCount = 0;
+    let dupCount = 0;
+    let unmatchedCount = 0;
+    let selectedValid = 0;
+
+    body.innerHTML = recs
+      .map((rec) => {
+        if (rec.kind === "vital") vitalCount++;
+        else glCount++;
+        if (rec.isDuplicate) dupCount++;
+        if (!rec.patientId) unmatchedCount++;
+        if (rec.selected && rec.patientId) selectedValid++;
+
+        const rowCls = !rec.patientId
+          ? "word-imp-row-unmatched"
+          : rec.isDuplicate
+          ? "word-imp-row-dup"
+          : "";
+
+        const ptOpts =
+          `<option value="">— Chọn bệnh nhân —</option>` +
+          ptOptionsBase
+            .map((o) => `<option value="${esc(o.id)}" ${o.id === rec.patientId ? "selected" : ""}>${esc(o.label)}</option>`)
+            .join("");
+
+        let metricHtml = "";
+        let extraHtml = "";
+        if (rec.kind === "vital") {
+          const d = rec.data;
+          const ev = S.evaluateVitals(d.sys, d.dia, d.hr, d.rr, d.spo2, d.temp);
+          const ext = formatVitalsExtraInline(d);
+          metricHtml = `
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <strong>${d.sys}/${d.dia}</strong> · M ${d.hr}${rec.hrMissing ? ` <span class="muted">(mặc định)</span>` : ""}${ext ? ` · ${esc(ext)}` : ""}
+              ${severityBadgeHtml(ev)}
+              ${rec.isDuplicate ? `<span class="badge badge-neutral">Trùng</span>` : ""}
+            </div>`;
+          extraHtml = esc(d.note || "—");
+        } else {
+          const d = rec.data;
+          const ev = S.evaluateGlucose(d.value, d.unit);
+          metricHtml = `
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <strong>${d.value} mmol/L</strong>
+              ${severityBadgeHtml(ev)}
+              ${rec.isDuplicate ? `<span class="badge badge-neutral">Trùng</span>` : ""}
+            </div>`;
+          const notePart = d.note ? `<div class="muted" style="margin-top:2px;">${esc(d.note)}</div>` : "";
+          extraHtml = `${txBadgeHtml(d)}${notePart}`;
+        }
+
+        const timeLabel = `${formatShortDateVN(rec.data.date)} · ${esc(rec.data.time)}`;
+        const subTime = rec.kind === "vital" ? rec.data.session : rec.data.slot;
+
+        return `
+          <tr class="${rowCls}">
+            <td style="text-align:center;">
+              <input type="checkbox" ${rec.selected && rec.patientId ? "checked" : ""} ${!rec.patientId ? "disabled" : ""} data-wi-toggle="${esc(rec.id)}" />
+            </td>
+            <td>
+              <select class="word-imp-pt-select ${!rec.patientId ? "needs-match" : ""}" data-wi-pt="${esc(rec.id)}">${ptOpts}</select>
+              ${!rec.patientId ? `<div class="muted" style="font-size:11px;margin-top:2px;">File: ${esc(rec.rawLabel)}</div>` : ""}
+            </td>
+            <td><span class="badge ${rec.kind === "vital" ? "badge-info" : "badge-purple"}">${rec.kind === "vital" ? "DHST" : "ĐM"}</span></td>
+            <td><strong>${timeLabel}</strong><div class="muted" style="font-size:11px;">${esc(subTime || "")}</div></td>
+            <td>${metricHtml}</td>
+            <td>${extraHtml}</td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    const parts = [];
+    if (vitalCount) parts.push(`${vitalCount} DHST`);
+    if (glCount) parts.push(`${glCount} Đường máu`);
+    if (unmatchedCount) parts.push(`${unmatchedCount} chưa khớp BN`);
+    if (dupCount) parts.push(`${dupCount} trùng (đã bỏ chọn)`);
+    $("wordImportSummary").textContent = `Quét được ${recs.length} dòng (${parts.join(" · ")}) · Đang chọn: ${selectedValid}`;
+
+    btnConfirm.disabled = selectedValid === 0;
+    btnConfirm.textContent = selectedValid > 0 ? `Nhập ${selectedValid} bản ghi đã chọn` : "Nhập bản ghi đã chọn";
+    applyResponsiveTableLabels();
+  }
+
+  function confirmWordImport() {
+    const recs = (state.wordImport.records || []).filter((r) => r.selected && r.patientId);
+    if (recs.length === 0) return;
+
+    const nowIso = new Date().toISOString();
+    let addedVitals = 0;
+    let addedGlucose = 0;
+    const touchedPatients = new Set();
+
+    state.db.vitals = state.db.vitals || [];
+    state.db.glucoseLogs = state.db.glucoseLogs || [];
+
+    for (const rec of recs) {
+      touchedPatients.add(rec.patientId);
+      if (rec.kind === "vital") {
+        const d = rec.data;
+        state.db.vitals.push({
+          id: S.generateId("v"),
+          patientId: rec.patientId,
+          date: d.date,
+          time: d.time,
+          session: d.session || S.guessSession(d.time),
+          sys: d.sys,
+          dia: d.dia,
+          hr: d.hr,
+          rr: d.rr,
+          spo2: d.spo2,
+          temp: d.temp,
+          note: d.note || "",
+          createdAt: nowIso,
+        });
+        if (S.evaluateVitals(d.sys, d.dia, d.hr, d.rr, d.spo2, d.temp).isAbnormal) {
+          clearPriorityDismissalToday(rec.patientId);
+        }
+        addedVitals++;
+      } else {
+        const d = rec.data;
+        state.db.glucoseLogs.push({
+          id: S.generateId("g"),
+          patientId: rec.patientId,
+          date: d.date,
+          time: d.time,
+          slot: d.slot || "Bất kỳ",
+          value: d.value,
+          unit: "mmol/L",
+          treatmentType: d.treatmentType || "none",
+          treatmentDetail: d.treatmentDetail || "",
+          note: d.note || "",
+          createdAt: nowIso,
+        });
+        if (S.evaluateGlucose(d.value, "mmol/L").isAbnormal) {
+          clearPriorityDismissalToday(rec.patientId);
+        }
+        addedGlucose++;
+      }
+    }
+
+    state.db.meta.isSampleData = false;
+    saveDb();
+    closeModal("wordImportModal");
+    renderAll();
+
+    const msgParts = [];
+    if (addedVitals) msgParts.push(`${addedVitals} DHST`);
+    if (addedGlucose) msgParts.push(`${addedGlucose} Đường máu`);
+    showToast(`Đã nhập ${msgParts.join(" và ")} cho ${touchedPatients.size} bệnh nhân.`);
+  }
+
   function openExportVitalsModal(defaultDate) {
     const targetDate = defaultDate || S.formatDateISO(new Date());
     $("exportVitalsDateInput").value = targetDate;
@@ -5117,6 +5449,98 @@
 
     $("btnRoundsExportVitals").addEventListener("click", () => openExportVitalsModal(state.roundsDate));
     $("btnPatientsExportVitals").addEventListener("click", () => openExportVitalsModal(S.formatDateISO(new Date())));
+    $("btnPatientsImportWord").addEventListener("click", () => openWordImportModal(""));
+    $("btnDetailImportWord").addEventListener("click", () => openWordImportModal(state.selectedPatientId));
+    $("btnReportsImportWord").addEventListener("click", () => openWordImportModal(""));
+    $("btnReportsDownloadWordTpl").addEventListener("click", () => {
+      state.wordImport.fixedPatientId = "";
+      downloadWordImportTemplate("ward");
+    });
+
+    // Word (.doc / .docx) import modal bindings
+    $("btnDownloadWordTplWard").addEventListener("click", () => downloadWordImportTemplate("ward"));
+    $("btnDownloadWordTplBlank").addEventListener("click", () => downloadWordImportTemplate("blank"));
+    $("btnPickWordFile").addEventListener("click", (e) => {
+      e.stopPropagation();
+      $("wordImportFileInput").click();
+    });
+    $("wordImportDropzone").addEventListener("click", () => $("wordImportFileInput").click());
+    $("wordImportDropzone").addEventListener("dragover", (e) => {
+      e.preventDefault();
+      $("wordImportDropzone").classList.add("is-dragover");
+    });
+    $("wordImportDropzone").addEventListener("dragleave", () => {
+      $("wordImportDropzone").classList.remove("is-dragover");
+    });
+    $("wordImportDropzone").addEventListener("drop", (e) => {
+      e.preventDefault();
+      $("wordImportDropzone").classList.remove("is-dragover");
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) handleWordImportFile(file);
+    });
+    $("wordImportFileInput").addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (file) handleWordImportFile(file);
+    });
+    $("wordImportDateInput").addEventListener("change", () => {
+      if (state.wordImport.lastTables) {
+        processWordImportTables(state.wordImport.lastTables, state.wordImport.lastSourceLabel);
+      }
+    });
+    $("wordImportPasteBox").addEventListener("paste", (e) => {
+      if (!WI) return;
+      const htmlData = e.clipboardData ? e.clipboardData.getData("text/html") : "";
+      const textData = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+      const tables = WI.extractTablesFromPaste(htmlData, textData);
+      if (tables.length > 0) {
+        setTimeout(() => {
+          $("wordImportFileStatus").textContent = `Đã dán trực tiếp từ Clipboard (${tables.length} bảng)`;
+          processWordImportTables(tables, "Clipboard");
+        }, 30);
+      }
+    });
+    $("btnParseWordPaste").addEventListener("click", () => {
+      if (!WI) return;
+      const box = $("wordImportPasteBox");
+      const tables = WI.extractTablesFromPaste(box.innerHTML, box.innerText);
+      $("wordImportFileStatus").textContent = `Quét từ ô dán (${tables.length} bảng)`;
+      processWordImportTables(tables, "Ô dán");
+    });
+    $("btnClearWordPaste").addEventListener("click", () => {
+      $("wordImportPasteBox").innerHTML = "";
+    });
+    $("wordImportPreviewBody").addEventListener("change", (e) => {
+      const chk = e.target.closest("[data-wi-toggle]");
+      if (chk) {
+        const rec = state.wordImport.records.find((r) => r.id === chk.dataset.wiToggle);
+        if (rec) {
+          rec.selected = chk.checked;
+          renderWordImportPreview();
+        }
+        return;
+      }
+      const sel = e.target.closest("[data-wi-pt]");
+      if (sel) {
+        const rec = state.wordImport.records.find((r) => r.id === sel.dataset.wiPt);
+        if (rec) {
+          rec.patientId = sel.value;
+          rec.selected = Boolean(sel.value);
+          rec.isDuplicate = false;
+          renderWordImportPreview();
+        }
+      }
+    });
+    $("btnWordImportSelectAll").addEventListener("click", () => {
+      for (const r of state.wordImport.records) {
+        if (r.patientId) r.selected = true;
+      }
+      renderWordImportPreview();
+    });
+    $("btnWordImportDeselectAll").addEventListener("click", () => {
+      for (const r of state.wordImport.records) r.selected = false;
+      renderWordImportPreview();
+    });
+    $("btnConfirmWordImport").addEventListener("click", confirmWordImport);
 
     // Export / Copy DHST modal bindings
     $("exportVitalsDateInput").addEventListener("change", refreshExportVitalsModal);
