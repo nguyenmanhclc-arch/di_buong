@@ -11,9 +11,9 @@
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="styles.css?v=37" />
+  <link rel="stylesheet" href="styles.css?v=39" />
 </head>
 <body>
   <!-- AUTH LOGIN GATE (Shown automatically when Supabase Cloud is configured and user is not logged in) -->
@@ -816,6 +816,9 @@
               <div class="card-header dash-panel-header">
                 <h2 class="card-title">Danh mục Thang điểm</h2>
               </div>
+              <div class="scores-search-wrap">
+                <input type="search" id="scoreSearchInput" placeholder="Tìm nhanh thang điểm, bệnh lý (VD: GRACE, MELD, NIHSS, GINA)..." autocomplete="off" />
+              </div>
               <div class="scores-menu-list" id="scoresMenuList"></div>
             </div>
 
@@ -855,6 +858,15 @@
 
                   <!-- Checklist Criteria Container -->
                   <div id="scoreCriteriaList" class="score-criteria-list"></div>
+
+                  <!-- Segmented / Rating Matrix Container -->
+                  <div id="scoreRatingList" class="score-rating-list hidden"></div>
+
+                  <!-- Formula Calculator Container -->
+                  <div id="scoreFormulaBox" class="score-formula-box hidden">
+                    <div id="scoreFormulaFields" class="score-formula-fields"></div>
+                    <div id="scoreFormulaDetails" class="htn-guidance-card hidden"></div>
+                  </div>
 
                   <!-- Hypertensive Emergency & Acute Stroke Calculator (VSH/VNHA 2026) -->
                   <div id="scoreHtnCrisisBox" class="hidden">
@@ -1740,8 +1752,10 @@
   <script src="config.js"></script>
   <script src="storage.js?v=34"></script>
   <script src="charts.js?v=28"></script>
-  <script src="scores.js?v=32"></script>
+  <script src="scores.js?v=39"></script>
+  <script src="scores-cmdt-1.js?v=39"></script>
+  <script src="scores-cmdt-2.js?v=39"></script>
   <script src="word-import.js?v=34"></script>
-  <script src="app.js?v=36"></script>
+  <script src="app.js?v=39"></script>
 </body>
 </html>

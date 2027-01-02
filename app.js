@@ -5353,6 +5353,19 @@
 
   // EVENT BINDINGS
   function bindEvents() {
+    // Mở ngay bảng chọn ngày/giờ khi bấm vào bất kỳ chỗ nào trong ô input[type="date|time"]
+    document.addEventListener("click", (e) => {
+      const target = e.target;
+      if (!(target instanceof HTMLInputElement)) return;
+      if (target.type !== "date" && target.type !== "time" && target.type !== "datetime-local") return;
+      if (target.disabled || target.readOnly) return;
+      if (typeof target.showPicker === "function") {
+        try {
+          target.showPicker();
+        } catch (_) {}
+      }
+    });
+
     // Sidebar & Mobile Bottom navigation
     document.querySelectorAll(".nav-item, .mbn-item").forEach((btn) => {
       btn.addEventListener("click", () => {
