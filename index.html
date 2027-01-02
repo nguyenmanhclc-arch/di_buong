@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="styles.css?v=33" />
+  <link rel="stylesheet" href="styles.css?v=35" />
 </head>
 <body>
   <!-- AUTH LOGIN GATE (Shown automatically when Supabase Cloud is configured and user is not logged in) -->
@@ -810,9 +810,9 @@
             </div>
           </div>
 
-          <div class="scores-layout">
-            <!-- Left: Score selector menu -->
-            <div class="card dash-panel panel-scores scores-menu-card">
+          <div class="scores-layout" id="scoresLayout">
+            <!-- Left: Vertical Score selector menu -->
+            <div class="card dash-panel panel-scores scores-menu-card" id="scoresMenuCard">
               <div class="card-header dash-panel-header">
                 <h2 class="card-title">Danh mục Thang điểm</h2>
               </div>
@@ -821,16 +821,26 @@
 
             <!-- Right: Active calculator workspace -->
             <div class="scores-workspace">
-              <div class="card dash-panel panel-scores" id="scoreCalculatorCard">
-                <div class="card-header dash-panel-header">
-                  <div>
-                    <h2 class="card-title" id="scoreActiveTitle">Thang điểm PADUA</h2>
-                    <p class="card-sub" id="scoreActiveSubtitle"></p>
+              <div class="card score-empty-prompt" id="scoreEmptyPrompt">
+                <div class="score-empty-prompt-inner">
+                  <strong>Chọn một thang điểm trong danh mục</strong>
+                  <p class="muted">Bấm vào tên thang điểm bên trái để mở bảng tiêu chí chấm điểm chi tiết.</p>
+                </div>
+              </div>
+
+              <div class="card dash-panel panel-scores hidden" id="scoreCalculatorCard">
+                <div class="score-calc-header">
+                  <div class="score-calc-toolbar">
+                    <button type="button" class="btn btn-xs btn-outline score-back-btn" id="btnScoreBackToList">← Danh mục</button>
+                    <div class="btn-group">
+                      <button type="button" class="btn btn-xs btn-outline" id="btnResetScore">Làm mới</button>
+                      <button type="button" class="btn btn-xs btn-top-addpt" id="btnCopyScore">Copy</button>
+                      <button type="button" class="btn btn-xs btn-primary" id="btnSaveScoreToPatient">Lưu hồ sơ</button>
+                    </div>
                   </div>
-                  <div class="btn-group">
-                    <button type="button" class="btn btn-xs btn-outline" id="btnResetScore">Làm mới</button>
-                    <button type="button" class="btn btn-xs btn-top-addpt" id="btnCopyScore">Copy kết quả</button>
-                    <button type="button" class="btn btn-xs btn-primary" id="btnSaveScoreToPatient">Lưu vào hồ sơ BN</button>
+                  <div class="score-calc-title-wrap">
+                    <h2 class="card-title" id="scoreActiveTitle">Thang điểm</h2>
+                    <p class="card-sub" id="scoreActiveSubtitle"></p>
                   </div>
                 </div>
                 <div class="card-body">
@@ -1732,6 +1742,6 @@
   <script src="charts.js?v=28"></script>
   <script src="scores.js?v=32"></script>
   <script src="word-import.js?v=34"></script>
-  <script src="app.js?v=34"></script>
+  <script src="app.js?v=36"></script>
 </body>
 </html>

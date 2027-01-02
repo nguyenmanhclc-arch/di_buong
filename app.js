@@ -146,7 +146,7 @@
     handoverCatFilter: "all",
     selectedTaskIds: new Set(),
     handoverInitDate: null,
-    activeScoreId: "vnha_cv_risk",
+    activeScoreId: "",
     activeHtnCrisisScenario: "ich_150_220",
     scorePatientId: "",
     scoreCheckedIds: new Set(),
@@ -415,6 +415,12 @@
       parts.push(r ? `P.${r}` : pt.room.trim());
     }
     return parts.length > 0 ? parts.join(" - ") : pt.code || "";
+  }
+
+  function formatPatientOptionLabel(pt) {
+    if (!pt) return "";
+    const rb = formatRoomBedCompact(pt);
+    return rb ? `${rb} - ${pt.name}` : pt.name || "";
   }
 
   function severityBadgeHtml(evalRes) {
@@ -2378,10 +2384,7 @@
     const targetId = patientId || state.selectedPatientId || (ordered[0] ? ordered[0].id : "");
     const sel = $("roundPatientSelect");
     sel.innerHTML = ordered
-      .map((p) => {
-        const rb = formatRoomBedCompact(p);
-        return `<option value="${esc(p.id)}" ${p.id === targetId ? "selected" : ""}>${esc(p.name)}${rb ? ` - ${esc(rb)}` : ""}</option>`;
-      })
+      .map((p) => `<option value="${esc(p.id)}" ${p.id === targetId ? "selected" : ""}>${esc(formatPatientOptionLabel(p))}</option>`)
       .join("");
 
     const now = new Date();
@@ -2487,10 +2490,7 @@
     const stillExists = ordered.some((p) => p.id === prevVal);
     const targetId = stillExists ? prevVal : state.selectedPatientId && ordered.some((p) => p.id === state.selectedPatientId) ? state.selectedPatientId : ordered[0].id;
     sel.innerHTML = ordered
-      .map((p) => {
-        const rb = formatRoomBedCompact(p);
-        return `<option value="${esc(p.id)}" ${p.id === targetId ? "selected" : ""}>${esc(p.name)}${rb ? ` - ${esc(rb)}` : ""}</option>`;
-      })
+      .map((p) => `<option value="${esc(p.id)}" ${p.id === targetId ? "selected" : ""}>${esc(formatPatientOptionLabel(p))}</option>`)
       .join("");
     refreshRoundPatientContext();
     updateRoundVitalsLiveAlert();
@@ -3331,10 +3331,7 @@
     sel.innerHTML =
       `<option value="">— Không gắn bệnh nhân (tính nhanh độc lập) —</option>` +
       ordered
-        .map((p) => {
-          const rb = formatRoomBedCompact(p);
-          return `<option value="${esc(p.id)}" ${p.id === state.scorePatientId ? "selected" : ""}>${esc(p.name)}${rb ? ` - ${esc(rb)}` : ""}</option>`;
-        })
+        .map((p) => `<option value="${esc(p.id)}" ${p.id === state.scorePatientId ? "selected" : ""}>${esc(formatPatientOptionLabel(p))}</option>`)
         .join("");
 
     const pt = state.scorePatientId ? getPatientById(state.scorePatientId) : null;
@@ -3344,12 +3341,19 @@
       : "";
     hintEl.classList.toggle("hidden", !pt);
 
-    // Render left sidebar score menu grouped by category
+    // Render vertical score directory grouped by category
     const menuItems = [
-      ...SC.CHECKLIST_SCORES.map((s) => ({ id: s.id, category: s.category || "Khác", name: s.shortName, desc: s.subtitle })),
-      { id: "htn_crisis", category: "Tăng huyết áp (VNHA 2026)", name: "THA Cấp cứu & Đột quỵ cấp", desc: "Tính MAP, mục tiêu hạ HA & thuốc IV (Bảng 12.13 & 16.2)" },
-      { id: "egfr_bmi", category: "Tính nhanh", name: "eGFR & BMI", desc: "Tính mức lọc cầu thận (CKD-EPI 2021) & chỉ số BMI" },
+      ...SC.CHECKLIST_SCORES.map((s) => ({ id: s.id, category: s.category || "Khác", name: s.shortName })),
+      { id: "htn_crisis", category: "Tăng huyết áp (VNHA 2026)", name: "THA Cấp cứu & Đột quỵ cấp" },
+      { id: "egfr_bmi", category: "Tính nhanh", name: "eGFR & BMI" },
     ];
+    const catMeta = {
+      "Tăng huyết áp (VNHA 2026)": "cat-htn",
+      "Huyết khối & Xuất huyết": "cat-vte",
+      "Nội khoa & An toàn NB": "cat-gen",
+      "Cơ xương khớp": "cat-msk",
+      "Tính nhanh": "cat-calc",
+    };
     const catOrder = [];
     const catMap = new Map();
     for (const m of menuItems) {
@@ -3359,70 +3363,87 @@
       }
       catMap.get(m.category).push(m);
     }
+    const chevronSvg = `<svg class="score-menu-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>`;
     $("scoresMenuList").innerHTML = catOrder
-      .map(
-        (cat) => `
-        <div class="score-cat-header">${esc(cat)}</div>
-        ${catMap
-          .get(cat)
-          .map(
-            (m) => `
-          <button type="button" class="score-menu-btn ${state.activeScoreId === m.id ? "active" : ""}" data-select-score="${esc(m.id)}">
-            <div class="score-menu-name">${esc(m.name)}</div>
-            <div class="score-menu-desc">${esc(m.desc)}</div>
-          </button>
-        `
-          )
-          .join("")}
-      `
-      )
+      .map((cat) => {
+        const cls = catMeta[cat] || "cat-gen";
+        const items = catMap.get(cat);
+        return `
+        <div class="score-cat-group ${cls}">
+          <div class="score-cat-header">
+            <span class="score-cat-dot"></span>
+            <span>${esc(cat)}</span>
+            <span class="score-cat-count">${items.length}</span>
+          </div>
+          <div class="score-cat-items">
+            ${items
+              .map(
+                (m) => `
+              <button type="button" class="score-menu-btn ${state.activeScoreId === m.id ? "active" : ""}" data-select-score="${esc(m.id)}">
+                <span class="score-menu-name">${esc(m.name)}</span>
+                ${chevronSvg}
+              </button>
+            `
+              )
+              .join("")}
+          </div>
+        </div>
+      `;
+      })
       .join("");
 
-    // Render active calculator body
-    const isEgfr = state.activeScoreId === "egfr_bmi";
-    const isCrisis = state.activeScoreId === "htn_crisis";
-    $("scoreCriteriaList").classList.toggle("hidden", isEgfr || isCrisis);
-    $("scoreHtnCrisisBox").classList.toggle("hidden", !isCrisis);
-    $("scoreEgfrBmiBox").classList.toggle("hidden", !isEgfr);
+    // Show detail calculator ONLY when a score has been clicked
+    const hasActive = Boolean(state.activeScoreId);
+    $("scoresLayout").classList.toggle("score-detail-open", hasActive);
+    $("scoreCalculatorCard").classList.toggle("hidden", !hasActive);
+    $("scoreEmptyPrompt").classList.toggle("hidden", hasActive);
 
-    if (isEgfr) {
-      $("scoreActiveTitle").textContent = "Tính mức lọc cầu thận (eGFR) & BMI";
-      $("scoreActiveSubtitle").textContent = "Công thức CKD-EPI 2021 & Phân loại BMI Châu Á – Thái Bình Dương";
-      updateEgfrBmiDisplay();
-    } else if (isCrisis) {
-      $("scoreActiveTitle").textContent = "Xử trí THA Cấp cứu & Đột quỵ cấp (VSH/VNHA 2026)";
-      $("scoreActiveSubtitle").textContent = "Tính MAP, ngưỡng can thiệp, mục tiêu hạ HA & thuốc IV ưu tiên (Bảng 12.13 & Bảng 16.1–16.2)";
-      updateHtnCrisisDisplay();
-    } else {
-      const res = computeActiveChecklistResult();
-      if (res) {
-        $("scoreActiveTitle").textContent = res.scoreDef.title;
-        $("scoreActiveSubtitle").textContent = res.scoreDef.subtitle;
-        $("scoreResultBox").className = `score-result-box ${res.interp.severity}`;
-        $("scoreTotalDisplay").textContent = res.interp.displayScore || `${res.total} điểm`;
-        $("scoreLevelDisplay").textContent = res.interp.level;
-        $("scoreRecDisplay").textContent = res.interp.recommendation;
+    if (hasActive) {
+      const isEgfr = state.activeScoreId === "egfr_bmi";
+      const isCrisis = state.activeScoreId === "htn_crisis";
+      $("scoreCriteriaList").classList.toggle("hidden", isEgfr || isCrisis);
+      $("scoreHtnCrisisBox").classList.toggle("hidden", !isCrisis);
+      $("scoreEgfrBmiBox").classList.toggle("hidden", !isEgfr);
 
-        $("scoreCriteriaList").innerHTML = res.scoreDef.criteria
-          .map((c) => {
-            const checked = state.scoreCheckedIds.has(c.id);
-            const ptsLbl = c.badgeText ? c.badgeText : c.points > 0 ? `+${c.points}` : `${c.points}`;
-            const secHtml = c.sectionTitle ? `<div class="score-section-divider">${esc(c.sectionTitle)}</div>` : "";
-            return `
-              ${secHtml}
-              <label class="score-criterion-item ${checked ? "checked" : ""}">
-                <div class="score-criterion-left">
-                  <input type="checkbox" ${checked ? "checked" : ""} data-score-criterion="${esc(c.id)}" />
-                  <div>
-                    <div class="score-criterion-label">${esc(c.label)}</div>
-                    ${c.detail ? `<div class="score-criterion-detail">${esc(c.detail)}</div>` : ""}
+      if (isEgfr) {
+        $("scoreActiveTitle").textContent = "Tính mức lọc cầu thận (eGFR) & BMI";
+        $("scoreActiveSubtitle").textContent = "CKD-EPI 2021 & Phân loại BMI Châu Á – Thái Bình Dương";
+        updateEgfrBmiDisplay();
+      } else if (isCrisis) {
+        $("scoreActiveTitle").textContent = "Xử trí THA Cấp cứu & Đột quỵ cấp (VSH/VNHA 2026)";
+        $("scoreActiveSubtitle").textContent = "Tính MAP, mục tiêu hạ HA & thuốc IV ưu tiên (Bảng 12.13 & 16.2)";
+        updateHtnCrisisDisplay();
+      } else {
+        const res = computeActiveChecklistResult();
+        if (res) {
+          $("scoreActiveTitle").textContent = res.scoreDef.title;
+          $("scoreActiveSubtitle").textContent = res.scoreDef.subtitle;
+          $("scoreResultBox").className = `score-result-box ${res.interp.severity}`;
+          $("scoreTotalDisplay").textContent = res.interp.displayScore || `${res.total} điểm`;
+          $("scoreLevelDisplay").textContent = res.interp.level;
+          $("scoreRecDisplay").textContent = res.interp.recommendation;
+
+          $("scoreCriteriaList").innerHTML = res.scoreDef.criteria
+            .map((c) => {
+              const checked = state.scoreCheckedIds.has(c.id);
+              const ptsLbl = c.badgeText ? c.badgeText : c.points > 0 ? `+${c.points}` : `${c.points}`;
+              const secHtml = c.sectionTitle ? `<div class="score-section-divider">${esc(c.sectionTitle)}</div>` : "";
+              return `
+                ${secHtml}
+                <label class="score-criterion-item ${checked ? "checked" : ""}">
+                  <div class="score-criterion-left">
+                    <input type="checkbox" ${checked ? "checked" : ""} data-score-criterion="${esc(c.id)}" />
+                    <div>
+                      <div class="score-criterion-label">${esc(c.label)}</div>
+                      ${c.detail ? `<div class="score-criterion-detail">${esc(c.detail)}</div>` : ""}
+                    </div>
                   </div>
-                </div>
-                <span class="score-pts-badge">${esc(ptsLbl)}</span>
-              </label>
-            `;
-          })
-          .join("");
+                  <span class="score-pts-badge">${esc(ptsLbl)}</span>
+                </label>
+              `;
+            })
+            .join("");
+        }
       }
     }
 
@@ -3538,10 +3559,9 @@
     if (includeEmptyOption) {
       opts.push(`<option value="">— Không gắn bệnh nhân cụ thể —</option>`);
     }
-    for (const p of state.db.patients) {
+    for (const p of getPatientsSortedByWard()) {
       const sel = p.id === selectedId ? "selected" : "";
-      const rb = formatRoomBed(p);
-      opts.push(`<option value="${esc(p.id)}" ${sel}>${esc(p.name)}${rb ? ` (${esc(rb)})` : ""}</option>`);
+      opts.push(`<option value="${esc(p.id)}" ${sel}>${esc(formatPatientOptionLabel(p))}</option>`);
     }
     selectEl.innerHTML = opts.join("");
   }
@@ -4519,11 +4539,10 @@
 
     wrap.classList.remove("hidden");
     const orderedPts = getPatientsSortedByWard();
-    const ptOptionsBase = orderedPts
-      .map((p) => {
-        const rb = formatRoomBedCompact(p);
-        return { id: p.id, label: `${p.name}${rb ? ` - ${rb}` : ""}` };
-      });
+    const ptOptionsBase = orderedPts.map((p) => ({
+      id: p.id,
+      label: formatPatientOptionLabel(p),
+    }));
 
     let vitalCount = 0;
     let glCount = 0;
@@ -5336,7 +5355,10 @@
   function bindEvents() {
     // Sidebar & Mobile Bottom navigation
     document.querySelectorAll(".nav-item, .mbn-item").forEach((btn) => {
-      btn.addEventListener("click", () => switchView(btn.dataset.view));
+      btn.addEventListener("click", () => {
+        if (btn.dataset.view === "scores") state.activeScoreId = "";
+        switchView(btn.dataset.view);
+      });
     });
     document.querySelectorAll("[data-goto]").forEach((btn) => {
       btn.addEventListener("click", () => switchView(btn.dataset.goto));
@@ -5482,8 +5504,8 @@
     $("btnNutritionCardAdd").addEventListener("click", () => openNutritionModal(state.selectedPatientId));
     $("btnDetailOpenScores").addEventListener("click", () => {
       state.scorePatientId = state.selectedPatientId || "";
+      state.activeScoreId = "";
       state.scoreCheckedIds.clear();
-      applyPatientDefaultsToScore();
       switchView("scores");
     });
     $("btnDetailAddTask").addEventListener("click", () => openTaskModal(state.selectedPatientId));
@@ -5502,6 +5524,14 @@
       state.scoreCheckedIds.clear();
       applyPatientDefaultsToScore();
       renderScoresView();
+      if (window.innerWidth <= 1024) {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    });
+    $("btnScoreBackToList").addEventListener("click", () => {
+      state.activeScoreId = "";
+      renderScoresView();
+      window.scrollTo({ top: 0, behavior: "smooth" });
     });
     $("scoreCriteriaList").addEventListener("change", (e) => {
       const chk = e.target.closest("[data-score-criterion]");
