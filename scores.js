@@ -10,7 +10,7 @@
  *   5. PADUA Prediction Score (VTE risk)
  *   6. IMPROVE Bleeding Risk Score
  *   7. CHA2DS2-VASc & 8. HAS-BLED
- *   9. CURB-65 & 10. qSOFA & 11. Morse Fall Scale
+ *   9. CURB-65 & 10. qSOFA & 11. Đánh giá nguy cơ ngã (PL.75.HT.01 / PL.75.HT.04)
  *   [Cơ xương khớp]
  *   12. Bệnh Gút (ACR/EULAR 2015) & 13. Bệnh Gút (Bennet & Wood)
  *   14. Viêm khớp dạng thấp (ACR/EULAR 2010)
@@ -507,40 +507,97 @@
       },
     },
     {
-      id: "morse",
+      id: "fall_risk_pl75",
       category: "Nội khoa & An toàn NB",
-      shortName: "Nguy cơ trượt ngã (Morse)",
-      title: "Thang điểm đánh giá nguy cơ trượt ngã (Morse Fall Scale)",
-      subtitle: "Sàng lọc và phân tầng nguy cơ té ngã ở bệnh nhân nội trú (chuẩn Bộ Y tế)",
+      shortName: "Nguy cơ ngã (PL.75.HT.01)",
+      title: "Hướng dẫn đánh giá nguy cơ ngã cho người bệnh (PL.75.HT.01)",
+      subtitle: "Quy trình quản lý ngã — Nguy cơ trung bình/cao khi tổng điểm ≥ 6 điểm (Phân tầng & can thiệp theo PL.75.HT.04)",
       criteria: [
-        { id: "fall_hx", label: "1. Tiền sử ngã trong 3 tháng gần đây", detail: "Hoặc nhập viện do té ngã", points: 25 },
-        { id: "sec_diag", label: "2. Có bệnh lý đi kèm (≥ 2 chẩn đoán)", detail: "Có từ 2 chẩn đoán bệnh trở lên trong hồ sơ bệnh án", points: 15 },
-        { id: "aid_furniture", label: "3. Dụng cụ hỗ trợ: Vịn vào đồ đạc khi đi lại", detail: "Phải bám tường, bàn, ghế... để di chuyển (chọn 1 mức ở mục 3)", points: 30, group: "morse_aid" },
-        { id: "aid_crutch", label: "3. Dụng cụ hỗ trợ: Dùng nạng / gậy / khung tập đi", detail: "Không dùng hoặc nằm tại giường = 0 điểm", points: 15, group: "morse_aid" },
-        { id: "iv_line", label: "4. Đang truyền tĩnh mạch / đặt khóa Heparin", detail: "", points: 20 },
-        { id: "gait_impaired", label: "5. Dáng đi: Khiếm khuyết / Loạng choạng", detail: "Khó đứng dậy, mất thăng bằng, phải bám víu (chọn 1 mức ở mục 5)", points: 20, group: "morse_gait" },
-        { id: "gait_weak", label: "5. Dáng đi: Yếu", detail: "Bước ngắn, khom người hoặc kéo lê chân nhưng còn giữ được thăng bằng", points: 10, group: "morse_gait" },
-        { id: "mental", label: "6. Tình trạng tâm thần: Quên / Đánh giá quá cao khả năng bản thân", detail: "Không tuân thủ hướng dẫn hạn chế vận động", points: 15 },
+        // 1. Tuổi
+        { id: "fall_age_u60", sectionTitle: "1. Tuổi (chọn 1 mức)", label: "Dưới 60 tuổi", detail: "", points: 0, group: "fall_age", badgeText: "0", autoAgeMin: 0, autoAgeMax: 59 },
+        { id: "fall_age_60_69", label: "60 – 69 tuổi", detail: "", points: 1, group: "fall_age", autoAgeMin: 60, autoAgeMax: 69 },
+        { id: "fall_age_70_79", label: "70 – 79 tuổi", detail: "", points: 2, group: "fall_age", autoAgeMin: 70, autoAgeMax: 79 },
+        { id: "fall_age_80p", label: "≥ 80 tuổi", detail: "", points: 3, group: "fall_age", autoAgeMin: 80 },
+
+        // 2. Tiền sử ngã
+        { id: "fall_hx_none", sectionTitle: "2. Tiền sử ngã (chọn 1 mức)", label: "Không có tiền sử ngã", detail: "", points: 0, group: "fall_hx", badgeText: "0" },
+        { id: "fall_hx_6m", label: "Ngã trong vòng 6 tháng trước khi nhập viện", detail: "", points: 5, group: "fall_hx" },
+
+        // 3. Bài tiết (đại tiện/ tiểu tiện)
+        { id: "fall_elim_none", sectionTitle: "3. Bài tiết (đại tiện / tiểu tiện — chọn 1 mức)", label: "Không có vấn đề", detail: "", points: 0, group: "fall_elim", badgeText: "0" },
+        { id: "fall_elim_inc", label: "Không kiểm soát", detail: "", points: 2, group: "fall_elim" },
+        { id: "fall_elim_freq", label: "Thường xuyên không kiểm soát", detail: "", points: 4, group: "fall_elim" },
+
+        // 4. Thuốc
+        { id: "fall_med_0", sectionTitle: "4. Thuốc: Giảm đau gây nghiện, chống co giật, hạ huyết áp, lợi tiểu, an thần, nhuận tràng (chọn 1 mức)", label: "Không sử dụng", detail: "", points: 0, group: "fall_meds", badgeText: "0" },
+        { id: "fall_med_1", label: "Sử dụng 1 loại thuốc", detail: "", points: 3, group: "fall_meds" },
+        { id: "fall_med_2", label: "Sử dụng ≥ 2 loại thuốc", detail: "", points: 5, group: "fall_meds" },
+        { id: "fall_med_sed24", label: "Sử dụng thuốc an thần trong 24 giờ", detail: "", points: 7, group: "fall_meds" },
+
+        // 5. Người bệnh có
+        { id: "fall_eq_0", sectionTitle: "5. Người bệnh có: Truyền tĩnh mạch, dẫn lưu màng phổi, sonde tiểu, sonde dạ dày... (chọn 1 mức)", label: "Không sử dụng", detail: "", points: 0, group: "fall_equip", badgeText: "0" },
+        { id: "fall_eq_1", label: "Có 1", detail: "", points: 1, group: "fall_equip" },
+        { id: "fall_eq_2", label: "Có 2", detail: "", points: 2, group: "fall_equip" },
+        { id: "fall_eq_3", label: "Có 3 hoặc nhiều hơn", detail: "", points: 3, group: "fall_equip" },
+
+        // 6. Vận động (nhiều lựa chọn)
+        { id: "fall_mob_hold", sectionTitle: "6. Vận động — Nhiều lựa chọn (chọn tất cả mục phù hợp và cộng điểm lại)", label: "Phải vịn bàn ghế, tường xung quanh để di chuyển", detail: "", points: 2 },
+        { id: "fall_mob_aid", label: "Sử dụng thiết bị trợ giúp như khung tập đi, nạng, xe lăn, người hỗ trợ để di chuyển", detail: "", points: 2 },
+        { id: "fall_mob_sense", label: "Giảm thị lực hoặc thính lực ảnh hưởng đến việc di chuyển", detail: "", points: 2 },
+
+        // 7. Tình trạng tâm thần
+        { id: "fall_mental_alert", sectionTitle: "7. Tình trạng tâm thần (chọn 1 mức)", label: "Người bệnh tỉnh táo", detail: "", points: 1, group: "fall_mental" },
+        { id: "fall_mental_coma", label: "Hôn mê", detail: "", points: 2, group: "fall_mental" },
+        { id: "fall_mental_agitated", label: "Lơ mơ, kích động", detail: "", points: 4, group: "fall_mental" },
       ],
-      interpret(score) {
-        if (score >= 45) {
+      interpret(score, checkedIds) {
+        const hasMental = checkedIds.some((id) => id.startsWith("fall_mental_"));
+        const mentalNote = hasMental ? "" : "Lưu ý: chưa chọn mục 7 (Tình trạng tâm thần — Tỉnh táo = +1 điểm).\n";
+
+        if (score >= 14) {
           return {
             severity: "danger",
-            level: "Nguy cơ trượt ngã cao (≥ 45 điểm)",
-            recommendation: "Áp dụng can thiệp phòng ngừa té ngã tích cực: đánh dấu nguy cơ ngã cao, hạ thấp giường, nâng thanh chắn, luôn có người hỗ trợ khi đi lại/vệ sinh, rà soát thuốc an thần hoặc gây hạ huyết áp tư thế.",
+            level: `Nguy cơ cao (≥ 14 điểm) — Nguy cơ cao hoặc có nhiều yếu tố tích lũy`,
+            recommendation:
+              mentalNote +
+              "Biện pháp can thiệp (PL.75.HT.04 — Áp dụng toàn bộ biện pháp nhóm thấp & trung bình + bổ sung):\n" +
+              "• Giám sát tăng cường: kiểm tra mỗi 1–2 giờ; ưu tiên sắp xếp NB gần khu vực theo dõi của điều dưỡng nhất.\n" +
+              "• Sử dụng chuông báo khi NB di chuyển / chuông đầu giường nếu có.\n" +
+              "• Dựng thanh chắn 2 bên giường (không khóa cứng, vẫn đảm bảo thoát hiểm).\n" +
+              "• Yêu cầu không tự rời giường; cần nhân viên hỗ trợ hoàn toàn khi đi lại.\n" +
+              "• Phải sử dụng đai hỗ trợ khi vận động và chỉ đi lại khi có nhân viên đi kèm.\n" +
+              "• Đánh giá mê sảng (CAM), rối loạn nhận thức; theo dõi sát trong và sau dùng thuốc an thần.\n" +
+              "• Kiểm soát tiểu đêm; hỗ trợ vào nhà vệ sinh kịp thời.\n" +
+              "• Báo bác sĩ xem xét giảm liều/dừng các thuốc nguy cơ cao; bàn giao giữa các ca về nguy cơ ngã.",
           };
         }
-        if (score >= 25) {
+        if (score >= 6) {
           return {
             severity: "warning",
-            level: "Nguy cơ trượt ngã trung bình (25 – 44 điểm)",
-            recommendation: "Áp dụng các biện pháp phòng ngừa chuẩn: hướng dẫn dùng chuông gọi, mang dép chống trượt, đảm bảo đủ ánh sáng, lối đi thông thoáng và sàn nhà khô ráo.",
+            level: `Nguy cơ trung bình (6 – 13 điểm) — Có yếu tố nguy cơ, cần can thiệp tăng cường`,
+            recommendation:
+              mentalNote +
+              "Biện pháp can thiệp (PL.75.HT.04 — Bổ sung tất cả biện pháp nhóm nguy cơ thấp và thêm):\n" +
+              "• Đeo vòng cảnh báo ngã (vòng vàng).\n" +
+              "• Bố trí giường gần phòng trực điều dưỡng (đối với đơn vị ngoài Hồi sức cấp cứu).\n" +
+              "• Hỗ trợ lần đầu hoặc các lần sau (nếu cần) khi NB ra khỏi giường, đi vệ sinh hoặc đi lại.\n" +
+              "• Theo dõi huyết áp tư thế nếu nghi hạ huyết áp tư thế đứng.\n" +
+              "• Đánh giá cơ lực, thăng bằng; hướng dẫn kỹ thuật đứng dậy an toàn.\n" +
+              "• Rà soát thuốc gây chóng mặt, an thần, hạ áp – báo bác sĩ điều chỉnh nếu cần.\n" +
+              "• Bàn giao giữa các ca làm việc về nguy cơ ngã của NB.",
           };
         }
         return {
           severity: "normal",
-          level: "Nguy cơ trượt ngã thấp (0 – 24 điểm)",
-          recommendation: "Thực hiện chăm sóc điều dưỡng cơ bản và đánh giá lại khi thay đổi tình trạng lâm sàng hoặc sau dùng thuốc ảnh hưởng thăng bằng.",
+          level: `Nguy cơ thấp (< 6 điểm) — Nguy cơ tối thiểu`,
+          recommendation:
+            mentalNote +
+            "Biện pháp can thiệp (PL.75.HT.04):\n" +
+            "• Đảm bảo môi trường an toàn cơ bản: giường thấp, phanh bánh xe, ánh sáng đủ.\n" +
+            "• Chuông gọi đặt trong tầm với của NB; giải thích, hướng dẫn cách gọi nhân viên y tế.\n" +
+            "• Sử dụng dép chống trượt, gậy/khung nếu có.\n" +
+            "• Khuyến khích NB tập vận động phù hợp; theo dõi diễn biến để phát hiện sớm thay đổi.\n" +
+            "• Đánh giá lại khi có thay đổi lâm sàng hoặc sau thủ thuật.",
         };
       },
     },
