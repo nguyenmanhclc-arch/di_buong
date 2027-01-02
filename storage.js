@@ -63,6 +63,256 @@
     return Math.round((dt2 - dt1) / 86400000);
   }
 
+  function normalizeTimeHM(t) {
+    const raw = String(t || "").trim();
+    const m = raw.match(/^(\d{1,2}):(\d{1,2})/);
+    if (!m) return "00:00";
+    return `${m[1].padStart(2, "0")}:${m[2].padStart(2, "0")}`;
+  }
+
+  function timeToMinutesHM(t) {
+    const raw = String(t || "").trim();
+    const m = raw.match(/^(\d{1,2}):(\d{1,2})/);
+    if (!m) return null;
+    const h = Number(m[1]);
+    const min = Number(m[2]);
+    if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+    return h * 60 + min;
+  }
+
+  function hasNewVitalExtras(existing, cand) {
+    const checkNum = (oldVal, newVal) => {
+      if (newVal == null || newVal === "") return false;
+      if (oldVal == null || oldVal === "") return true;
+      return Number(oldVal) !== Number(newVal);
+    };
+    if (checkNum(existing.rr, cand.rr)) return true;
+    if (checkNum(existing.spo2, cand.spo2)) return true;
+    if (checkNum(existing.temp, cand.temp)) return true;
+    const newNote = String(cand.note || "").trim();
+    const oldNote = String(existing.note || "").trim();
+    if (newNote && newNote !== oldNote) return true;
+    return false;
+  }
+
+  /**
+   * Detect duplicate or same-timestamp overwrite/merge for Vitals (DHST)
+   * Returns { status: "new" | "update" | "duplicate", reason, existing }
+   */
+  function inspectVitalConflict(existingVitals, cand, excludeId) {
+    if (!cand || !cand.patientId || !cand.date) {
+      return { status: "new", reason: "", existing: null };
+    }
+    const candTime = normalizeTimeHM(cand.time);
+    const candMin = timeToMinutesHM(candTime);
+    const cSys = Number(cand.sys);
+    const cDia = Number(cand.dia);
+    const cHr = Number(cand.hr);
+
+    const sameDay = (existingVitals || []).filter(
+      (v) => v.patientId === cand.patientId && v.date === cand.date && (!excludeId || v.id !== excludeId)
+    );
+
+    // 1. Exact same HH:MM timestamp
+    const sameTime = sameDay.find((v) => normalizeTimeHM(v.time) === candTime);
+    if (sameTime) {
+      const sameCore = Number(sameTime.sys) === cSys && Number(sameTime.dia) === cDia && Number(sameTime.hr) === cHr;
+      if (sameCore) {
+        if (hasNewVitalExtras(sameTime, cand)) {
+          return { status: "update", reason: "merge_extra", existing: sameTime };
+        }
+        return { status: "duplicate", reason: "exact_same_time", existing: sameTime };
+      }
+      return { status: "update", reason: "same_time_overwrite", existing: sameTime };
+    }
+
+    // 2. Within ±15 minutes with identical BP & HR
+    if (candMin != null) {
+      let bestNear = null;
+      let bestDiff = 999;
+      for (const v of sameDay) {
+        const vm = timeToMinutesHM(v.time);
+        if (vm == null) continue;
+        const diff = Math.abs(vm - candMin);
+        if (diff <= 15 && Number(v.sys) === cSys && Number(v.dia) === cDia && Number(v.hr) === cHr) {
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            bestNear = v;
+          }
+        }
+      }
+      if (bestNear) {
+        if (hasNewVitalExtras(bestNear, cand)) {
+          return { status: "update", reason: "near_merge", existing: bestNear };
+        }
+        return { status: "duplicate", reason: "near_duplicate", existing: bestNear };
+      }
+    }
+
+    return { status: "new", reason: "", existing: null };
+  }
+
+  /**
+   * Smart Upsert (Cách A):
+   * - Exact/near identical duplicate -> skip (no duplicate entry)
+   * - Same timestamp with updated/extra values -> smart overwrite/merge in place (preserving non-empty old optional fields)
+   * - Truly new reading -> insert
+   */
+  function upsertVitalInDb(db, fields) {
+    db.vitals = db.vitals || [];
+    const normTime = normalizeTimeHM(fields.time);
+    const normalized = Object.assign({}, fields, {
+      time: normTime,
+      session: fields.session || guessSession(normTime),
+    });
+    const conflict = inspectVitalConflict(db.vitals, normalized);
+    const nowIso = new Date().toISOString();
+
+    if (conflict.status === "duplicate") {
+      return { action: "skipped", record: conflict.existing, conflict };
+    }
+
+    if (conflict.status === "update" && conflict.existing) {
+      const ex = conflict.existing;
+      const prevSummary = `${ex.sys}/${ex.dia} · M ${ex.hr}`;
+      ex.sys = normalized.sys;
+      ex.dia = normalized.dia;
+      ex.hr = normalized.hr;
+      ex.session = normalized.session || ex.session;
+      if (normalized.rr != null && normalized.rr !== "") ex.rr = normalized.rr;
+      if (normalized.spo2 != null && normalized.spo2 !== "") ex.spo2 = normalized.spo2;
+      if (normalized.temp != null && normalized.temp !== "") ex.temp = normalized.temp;
+      if (normalized.note && String(normalized.note).trim()) ex.note = String(normalized.note).trim();
+      if (normalized.roundId && !ex.roundId) ex.roundId = normalized.roundId;
+      ex.updatedAt = nowIso;
+
+      // Keep linked roundLog vitals in sync if present
+      if (ex.roundId && Array.isArray(db.roundLogs)) {
+        const linkedRd = db.roundLogs.find((r) => r.id === ex.roundId);
+        if (linkedRd) {
+          linkedRd.vitals = {
+            sys: ex.sys,
+            dia: ex.dia,
+            hr: ex.hr,
+            rr: ex.rr != null ? ex.rr : null,
+            spo2: ex.spo2 != null ? ex.spo2 : null,
+            temp: ex.temp != null ? ex.temp : null,
+            note: ex.note || "",
+          };
+        }
+      }
+
+      const action = conflict.reason === "merge_extra" || conflict.reason === "near_merge" ? "merged" : "updated";
+      return { action, record: ex, prevSummary, conflict };
+    }
+
+    const created = Object.assign({ id: generateId("vt"), createdAt: nowIso, updatedAt: nowIso }, normalized);
+    db.vitals.push(created);
+    return { action: "inserted", record: created, conflict };
+  }
+
+  function hasNewGlucoseExtras(existing, cand) {
+    const cTx = cand.treatmentType || "none";
+    const eTx = existing.treatmentType || "none";
+    const cDet = String(cand.treatmentDetail || "").trim();
+    const eDet = String(existing.treatmentDetail || "").trim();
+    const cNote = String(cand.note || "").trim();
+    const eNote = String(existing.note || "").trim();
+    if (cTx !== "none" && (cTx !== eTx || (cDet && cDet !== eDet))) return true;
+    if (cNote && cNote !== eNote) return true;
+    return false;
+  }
+
+  /**
+   * Detect duplicate or same-timestamp overwrite/merge for Capillary Blood Glucose
+   */
+  function inspectGlucoseConflict(existingLogs, cand, excludeId) {
+    if (!cand || !cand.patientId || !cand.date) {
+      return { status: "new", reason: "", existing: null };
+    }
+    const candTime = normalizeTimeHM(cand.time);
+    const candMin = timeToMinutesHM(candTime);
+    const candMmol = toMmolL(cand.value, cand.unit || "mmol/L");
+
+    const sameDay = (existingLogs || []).filter(
+      (g) => g.patientId === cand.patientId && g.date === cand.date && (!excludeId || g.id !== excludeId)
+    );
+
+    const sameTime = sameDay.find((g) => normalizeTimeHM(g.time) === candTime);
+    if (sameTime) {
+      const oldMmol = toMmolL(sameTime.value, sameTime.unit || "mmol/L");
+      if (Math.abs(oldMmol - candMmol) < 0.05) {
+        if (hasNewGlucoseExtras(sameTime, cand)) {
+          return { status: "update", reason: "merge_extra", existing: sameTime };
+        }
+        return { status: "duplicate", reason: "exact_same_time", existing: sameTime };
+      }
+      return { status: "update", reason: "same_time_overwrite", existing: sameTime };
+    }
+
+    if (candMin != null) {
+      let bestNear = null;
+      let bestDiff = 999;
+      for (const g of sameDay) {
+        const gm = timeToMinutesHM(g.time);
+        if (gm == null) continue;
+        const diff = Math.abs(gm - candMin);
+        const oldMmol = toMmolL(g.value, g.unit || "mmol/L");
+        if (diff <= 15 && Math.abs(oldMmol - candMmol) < 0.05) {
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            bestNear = g;
+          }
+        }
+      }
+      if (bestNear) {
+        if (hasNewGlucoseExtras(bestNear, cand)) {
+          return { status: "update", reason: "near_merge", existing: bestNear };
+        }
+        return { status: "duplicate", reason: "near_duplicate", existing: bestNear };
+      }
+    }
+
+    return { status: "new", reason: "", existing: null };
+  }
+
+  function upsertGlucoseInDb(db, fields) {
+    db.glucoseLogs = db.glucoseLogs || [];
+    const normTime = normalizeTimeHM(fields.time);
+    const normalized = Object.assign({}, fields, { time: normTime });
+    const conflict = inspectGlucoseConflict(db.glucoseLogs, normalized);
+    const nowIso = new Date().toISOString();
+
+    if (conflict.status === "duplicate") {
+      return { action: "skipped", record: conflict.existing, conflict };
+    }
+
+    if (conflict.status === "update" && conflict.existing) {
+      const ex = conflict.existing;
+      const prevMmol = toMmolL(ex.value, ex.unit || "mmol/L");
+      ex.value = normalized.value;
+      ex.unit = normalized.unit || ex.unit || "mmol/L";
+      ex.slot = normalized.slot || ex.slot || "Bất kỳ";
+      if (normalized.treatmentType && normalized.treatmentType !== "none") {
+        ex.treatmentType = normalized.treatmentType;
+        if (normalized.treatmentDetail && String(normalized.treatmentDetail).trim()) {
+          ex.treatmentDetail = String(normalized.treatmentDetail).trim();
+        }
+      } else if (conflict.reason === "same_time_overwrite" && normalized.treatmentType === "none" && normalized.explicitTx) {
+        ex.treatmentType = "none";
+        ex.treatmentDetail = "";
+      }
+      if (normalized.note && String(normalized.note).trim()) ex.note = String(normalized.note).trim();
+      ex.updatedAt = nowIso;
+      const action = conflict.reason === "merge_extra" || conflict.reason === "near_merge" ? "merged" : "updated";
+      return { action, record: ex, prevSummary: `${prevMmol} mmol/L`, conflict };
+    }
+
+    const created = Object.assign({ id: generateId("gl"), createdAt: nowIso, updatedAt: nowIso }, normalized);
+    db.glucoseLogs.push(created);
+    return { action: "inserted", record: created, conflict };
+  }
+
   function guessSession(timeStr) {
     if (!timeStr) return "Sáng";
     const h = parseInt(String(timeStr).split(":")[0], 10);
@@ -1158,6 +1408,12 @@
     daysAgoISO,
     addDaysISO,
     diffDaysISO,
+    normalizeTimeHM,
+    timeToMinutesHM,
+    inspectVitalConflict,
+    upsertVitalInDb,
+    inspectGlucoseConflict,
+    upsertGlucoseInDb,
     guessSession,
     classifyBpVnha2026,
     getPatientBpTargetVnha2026,

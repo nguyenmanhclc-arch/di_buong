@@ -1042,42 +1042,52 @@
           const validHr = hr && hr >= 25 && hr <= 250 ? Math.round(hr) : 75;
           const hrMissing = !(hr && hr >= 25 && hr <= 250);
 
-          const vKey = patientId ? `${patientId}|${dateISO}|${time}|${Math.round(sys)}|${Math.round(dia)}` : "";
-          const isDuplicate = Boolean(
-            patientId &&
-              (seenVitalKeys.has(vKey) ||
-                existingVitals.some(
-                  (v) =>
-                    v.patientId === patientId &&
-                    v.date === dateISO &&
-                    (v.time || "").slice(0, 5) === time &&
-                    Number(v.sys) === Math.round(sys) &&
-                    Number(v.dia) === Math.round(dia)
-                ))
-          );
+          const vitalData = {
+            date: dateISO,
+            time,
+            session,
+            sys: Math.round(sys),
+            dia: Math.round(dia),
+            hr: validHr,
+            rr: rr != null && rr >= 5 && rr <= 70 ? Math.round(rr) : null,
+            spo2: spo2 != null && spo2 >= 50 && spo2 <= 100 ? Math.round(spo2) : null,
+            temp: temp != null && temp >= 32 && temp <= 43 ? Math.round(temp * 10) / 10 : null,
+            note,
+          };
+
+          const vKey = patientId ? `${patientId}|${dateISO}|${time}|${vitalData.sys}|${vitalData.dia}|${vitalData.hr}` : "";
+          let dupStatus = "new";
+          let conflictNote = "";
+          if (patientId) {
+            if (seenVitalKeys.has(vKey)) {
+              dupStatus = "duplicate";
+              conflictNote = "Trùng dòng trong cùng file";
+            } else {
+              const conf = S.inspectVitalConflict(
+                existingVitals,
+                Object.assign({ patientId }, vitalData)
+              );
+              dupStatus = conf.status;
+              if (conf.existing) {
+                conflictNote = `Đã có lúc ${conf.existing.time || ""}: ${conf.existing.sys}/${conf.existing.dia} · M ${conf.existing.hr}`;
+              }
+            }
+          }
           if (vKey) seenVitalKeys.add(vKey);
+          const isDuplicate = dupStatus === "duplicate";
 
           records.push({
             id: `imp_${records.length}_${Date.now().toString(36)}`,
             kind: "vital",
-            selected: Boolean(patientId) && !isDuplicate,
+            selected: Boolean(patientId) && dupStatus !== "duplicate",
             isDuplicate,
+            dupStatus,
+            conflictNote,
             patientId,
             matchReason: matched.reason,
             rawLabel,
             hrMissing,
-            data: {
-              date: dateISO,
-              time,
-              session,
-              sys: Math.round(sys),
-              dia: Math.round(dia),
-              hr: validHr,
-              rr: rr != null && rr >= 5 && rr <= 70 ? Math.round(rr) : null,
-              spo2: spo2 != null && spo2 >= 50 && spo2 <= 100 ? Math.round(spo2) : null,
-              temp: temp != null && temp >= 32 && temp <= 43 ? Math.round(temp * 10) / 10 : null,
-              note,
-            },
+            data: vitalData,
           });
         } else if (type === "glucose_vertical") {
           const rawVal = get(map.glucose);
@@ -1093,38 +1103,49 @@
           if (txType === "none" && txDetail) txType = parseTreatmentType(txDetail);
           const note = get(map.note);
 
+          const glData = {
+            date: dateISO,
+            time,
+            slot,
+            value: mmolVal,
+            unit: "mmol/L",
+            treatmentType: txType,
+            treatmentDetail: txDetail,
+            note,
+          };
+
           const gKey = patientId ? `${patientId}|${dateISO}|${time}|${mmolVal.toFixed(1)}` : "";
-          const isDuplicate = Boolean(
-            patientId &&
-              (seenGlucoseKeys.has(gKey) ||
-                existingGlucose.some(
-                  (g) =>
-                    g.patientId === patientId &&
-                    g.date === dateISO &&
-                    (g.time || "").slice(0, 5) === time &&
-                    Math.abs(Number(g.value) - mmolVal) < 0.05
-                ))
-          );
+          let dupStatus = "new";
+          let conflictNote = "";
+          if (patientId) {
+            if (seenGlucoseKeys.has(gKey)) {
+              dupStatus = "duplicate";
+              conflictNote = "Trùng dòng trong cùng file";
+            } else {
+              const conf = S.inspectGlucoseConflict(
+                existingGlucose,
+                Object.assign({ patientId }, glData)
+              );
+              dupStatus = conf.status;
+              if (conf.existing) {
+                conflictNote = `Đã có lúc ${conf.existing.time || ""}: ${S.toMmolL(conf.existing.value, conf.existing.unit)} mmol/L`;
+              }
+            }
+          }
           if (gKey) seenGlucoseKeys.add(gKey);
+          const isDuplicate = dupStatus === "duplicate";
 
           records.push({
             id: `imp_${records.length}_${Date.now().toString(36)}`,
             kind: "glucose",
-            selected: Boolean(patientId) && !isDuplicate,
+            selected: Boolean(patientId) && dupStatus !== "duplicate",
             isDuplicate,
+            dupStatus,
+            conflictNote,
             patientId,
             matchReason: matched.reason,
             rawLabel,
-            data: {
-              date: dateISO,
-              time,
-              slot,
-              value: mmolVal,
-              unit: "mmol/L",
-              treatmentType: txType,
-              treatmentDetail: txDetail,
-              note,
-            },
+            data: glData,
           });
         } else if (type === "glucose_horizontal") {
           const rowNote = get(map.note);
@@ -1135,38 +1156,49 @@
             if (!parsed) continue;
             const note = [parsed.note, rowNote].filter(Boolean).join(" · ");
 
+            const glData = {
+              date: dateISO,
+              time: parsed.time,
+              slot: parsed.slot,
+              value: parsed.value,
+              unit: "mmol/L",
+              treatmentType: parsed.treatmentType,
+              treatmentDetail: parsed.treatmentDetail,
+              note,
+            };
+
             const gKey = patientId ? `${patientId}|${dateISO}|${parsed.time}|${parsed.value.toFixed(1)}` : "";
-            const isDuplicate = Boolean(
-              patientId &&
-                (seenGlucoseKeys.has(gKey) ||
-                  existingGlucose.some(
-                    (g) =>
-                      g.patientId === patientId &&
-                      g.date === dateISO &&
-                      (g.time || "").slice(0, 5) === parsed.time &&
-                      Math.abs(Number(g.value) - parsed.value) < 0.05
-                  ))
-            );
+            let dupStatus = "new";
+            let conflictNote = "";
+            if (patientId) {
+              if (seenGlucoseKeys.has(gKey)) {
+                dupStatus = "duplicate";
+                conflictNote = "Trùng dòng trong cùng file";
+              } else {
+                const conf = S.inspectGlucoseConflict(
+                  existingGlucose,
+                  Object.assign({ patientId }, glData)
+                );
+                dupStatus = conf.status;
+                if (conf.existing) {
+                  conflictNote = `Đã có lúc ${conf.existing.time || ""}: ${S.toMmolL(conf.existing.value, conf.existing.unit)} mmol/L`;
+                }
+              }
+            }
             if (gKey) seenGlucoseKeys.add(gKey);
+            const isDuplicate = dupStatus === "duplicate";
 
             records.push({
               id: `imp_${records.length}_${Date.now().toString(36)}`,
               kind: "glucose",
-              selected: Boolean(patientId) && !isDuplicate,
+              selected: Boolean(patientId) && dupStatus !== "duplicate",
               isDuplicate,
+              dupStatus,
+              conflictNote,
               patientId,
               matchReason: matched.reason,
               rawLabel,
-              data: {
-                date: dateISO,
-                time: parsed.time,
-                slot: parsed.slot,
-                value: parsed.value,
-                unit: "mmol/L",
-                treatmentType: parsed.treatmentType,
-                treatmentDetail: parsed.treatmentDetail,
-                note,
-              },
+              data: glData,
             });
           }
         }

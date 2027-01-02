@@ -130,7 +130,9 @@
 
   const state = {
     db: S.LocalStorageAdapter.load(),
-    currentView: "dashboard",
+    currentView: "round-entry",
+    roundReturnView: "",
+    roundFormInitialized: false,
     selectedPatientId: null,
     patientSearch: "",
     patientFilter: "all",
@@ -586,7 +588,7 @@
 
   let liveClockTimer = null;
   function updateDashboardLiveClock() {
-    if (state.currentView !== "dashboard") return;
+    if (state.currentView !== "dashboard" && state.currentView !== "round-entry") return;
     const subEl = $("pageSubtitle");
     if (subEl) {
       subEl.textContent = formatRealtimeClockVN(new Date());
@@ -610,6 +612,7 @@
     });
 
     const titles = {
+      "round-entry": ["Đi buồng", formatRealtimeClockVN(new Date())],
       dashboard: ["Tổng quan hôm nay", formatRealtimeClockVN(new Date())],
       patients: ["Danh sách bệnh nhân", ""],
       "patient-detail": ["Hồ sơ theo dõi điều trị", ""],
@@ -623,7 +626,7 @@
     const subEl = $("pageSubtitle");
     subEl.textContent = sub;
     subEl.classList.toggle("hidden", !sub);
-    subEl.classList.toggle("live-clock", viewName === "dashboard");
+    subEl.classList.toggle("live-clock", viewName === "dashboard" || viewName === "round-entry");
 
     closeMobileSidebar();
     renderAll();
@@ -695,6 +698,7 @@
 
     $("sampleDataBanner").classList.toggle("hidden", !(state.db.meta && state.db.meta.isSampleData));
 
+    if (state.currentView === "round-entry") renderRoundEntryView();
     if (state.currentView === "dashboard") renderDashboard();
     if (state.currentView === "patients") renderPatientsList();
     if (state.currentView === "patient-detail") renderPatientDetail();
@@ -2278,7 +2282,13 @@
     const pt = getPatientById(pid);
     const strip = $("roundPatientSummaryStrip");
     if (!pt) {
-      strip.innerHTML = "";
+      strip.innerHTML =
+        state.db.patients.length === 0
+          ? `<div class="muted">Chưa có bệnh nhân nào trong khoa. Bấm <strong>+ Thêm bệnh nhân</strong> ở góc trên để bắt đầu đi buồng.</div>`
+          : "";
+      $("roundCurrentDischargeHint").classList.add("hidden");
+      $("btnClearCurrentDischargePlan").classList.add("hidden");
+      $("roundHistorySwitchBar").classList.add("hidden");
       return;
     }
 
@@ -2415,14 +2425,75 @@
       return;
     }
     const res = S.evaluateVitals(sys, dia, hr || 75, rr, spo2, temp);
-    const pt = getPatientById($("roundPatientSelect").value);
+    const pid = $("roundPatientSelect").value;
+    const pt = getPatientById(pid);
     const bpTarget = S.getPatientBpTargetVnha2026(pt, state.db.scoreLogs);
     const mapStr = res.bpClass && res.bpClass.map ? ` · MAP ${res.bpClass.map}` : "";
     const bpTag = res.bpClass ? res.bpClass.label : res.label;
     const severeHint = res.bpClass && res.bpClass.code === "severe" ? " — Kiểm tra TTCQĐ cấp (THA cấp cứu vs THA nặng)" : "";
+
+    let dupHint = "";
+    const editingRoundId = $("roundEditIdInput").value.trim();
+    if (!editingRoundId && pid && hr) {
+      const rDate = $("roundDateInput").value || S.formatDateISO(new Date());
+      const rTime = $("roundTimeInput").value || S.formatTimeHM(new Date());
+      const conf = S.inspectVitalConflict(state.db.vitals, {
+        patientId: pid,
+        date: rDate,
+        time: rTime,
+        sys,
+        dia,
+        hr,
+        rr: rr !== "" ? Number(rr) : null,
+        spo2: spo2 !== "" ? Number(spo2) : null,
+        temp: temp !== "" ? Number(temp) : null,
+        note: $("roundVitalsNoteInput").value.trim(),
+      });
+      if (conf.status === "duplicate" && conf.existing) {
+        dupHint = ` · Đã có trùng lúc ${conf.existing.time} (lưu sẽ tự bỏ qua không trùng)`;
+      } else if (conf.status === "update" && conf.existing) {
+        dupHint = ` · Đã có lúc ${conf.existing.time} (${conf.existing.sys}/${conf.existing.dia}) — lưu sẽ tự cập nhật đè`;
+      }
+    }
+
     box.className = `live-alert ${res.severity}`;
-    box.textContent = `${bpTag} (${sys}/${dia}${mapStr})${res.severity !== "normal" && res.label !== bpTag ? ` · ${res.label}` : ""}${severeHint} · Mục tiêu VNHA 2026 (${bpTarget.contextTag}): ${bpTarget.targetShort}`;
+    box.textContent = `${bpTag} (${sys}/${dia}${mapStr})${res.severity !== "normal" && res.label !== bpTag ? ` · ${res.label}` : ""}${severeHint} · Mục tiêu VNHA 2026 (${bpTarget.contextTag}): ${bpTarget.targetShort}${dupHint}`;
     box.classList.remove("hidden");
+  }
+
+  function renderRoundEntryView() {
+    const ordered = getPatientsSortedByWard();
+    const sel = $("roundPatientSelect");
+    const prevVal = sel ? sel.value : "";
+
+    if (!state.roundFormInitialized) {
+      state.roundFormInitialized = true;
+      $("roundEditIdInput").value = "";
+      $("roundModalTitle").textContent = "Phiếu Đi Buồng và Ghi Y Lệnh";
+      $("btnSaveRound").textContent = "Lưu phiếu đi buồng";
+      $("btnRoundCancelOrReset").textContent = "Làm mới";
+      $("btnSaveRoundAndNext").classList.remove("hidden");
+      resetRoundFormFields(prevVal || state.selectedPatientId || "");
+      return;
+    }
+
+    if (ordered.length === 0) {
+      sel.innerHTML = `<option value="">— Chưa có bệnh nhân —</option>`;
+      refreshRoundPatientContext();
+      updateRoundVitalsLiveAlert();
+      return;
+    }
+
+    const stillExists = ordered.some((p) => p.id === prevVal);
+    const targetId = stillExists ? prevVal : state.selectedPatientId && ordered.some((p) => p.id === state.selectedPatientId) ? state.selectedPatientId : ordered[0].id;
+    sel.innerHTML = ordered
+      .map((p) => {
+        const rb = formatRoomBedCompact(p);
+        return `<option value="${esc(p.id)}" ${p.id === targetId ? "selected" : ""}>${esc(p.name)}${rb ? ` - ${esc(rb)}` : ""}</option>`;
+      })
+      .join("");
+    refreshRoundPatientContext();
+    updateRoundVitalsLiveAlert();
   }
 
   function openRoundModal(patientId) {
@@ -2431,23 +2502,32 @@
       openPatientModal(null);
       return;
     }
+    state.roundReturnView = "";
+    state.roundFormInitialized = true;
     $("roundEditIdInput").value = "";
-    $("roundModalTitle").textContent = "Phiếu Đi Buồng & Ghi Y Lệnh";
+    $("roundModalTitle").textContent = "Phiếu Đi Buồng và Ghi Y Lệnh";
     $("btnSaveRound").textContent = "Lưu phiếu đi buồng";
+    $("btnRoundCancelOrReset").textContent = "Làm mới";
     $("btnSaveRoundAndNext").classList.remove("hidden");
     resetRoundFormFields(patientId);
-    openModal("roundModal");
-    $("roundSysInput").focus();
+    switchView("round-entry");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    setTimeout(() => $("roundSysInput").focus(), 40);
   }
 
   function openRoundModalForEdit(roundId) {
     const rd = (state.db.roundLogs || []).find((x) => x.id === roundId);
     if (!rd) return;
 
+    if (state.currentView !== "round-entry") {
+      state.roundReturnView = state.currentView;
+    }
+    state.roundFormInitialized = true;
     resetRoundFormFields(rd.patientId);
     $("roundEditIdInput").value = rd.id;
-    $("roundModalTitle").textContent = "Chỉnh sửa Phiếu Đi Buồng & Y Lệnh";
+    $("roundModalTitle").textContent = "Chỉnh sửa Phiếu Đi Buồng và Y Lệnh";
     $("btnSaveRound").textContent = "Lưu thay đổi";
+    $("btnRoundCancelOrReset").textContent = "Hủy sửa";
     $("btnSaveRoundAndNext").classList.add("hidden");
 
     $("roundDateInput").value = rd.date || S.formatDateISO(new Date());
@@ -2498,7 +2578,8 @@
     updateRoundVitalsLiveAlert();
 
     refreshRoundPatientContext();
-    openModal("roundModal");
+    switchView("round-entry");
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function saveCurrentRound(moveToNextPatient) {
@@ -2602,11 +2683,10 @@
       state.db.roundLogs.push(updatedPayload);
     }
 
-    // Auto-sync into patient's core records (tagged with roundId)
+    // Auto-sync into patient's core records (tagged with roundId, with smart dedup/merge)
+    let vitalSyncAction = "";
     if (sys && dia && hr) {
-      const nowIso = new Date().toISOString();
-      state.db.vitals.push({
-        id: S.generateId("vt"),
+      const upsertRes = S.upsertVitalInDb(state.db, {
         roundId,
         patientId: pt.id,
         date,
@@ -2619,9 +2699,8 @@
         spo2,
         temp,
         note: vNote,
-        createdAt: nowIso,
-        updatedAt: nowIso,
       });
+      vitalSyncAction = upsertRes.action;
       const vEval = S.evaluateVitals(sys, dia, hr, rr, spo2, temp);
       if (vEval && vEval.isAbnormal) clearPriorityDismissalToday(pt.id);
     }
@@ -2710,16 +2789,39 @@
       if (nextPt) {
         showToast(`Đã lưu y lệnh ${pt.name} → chuyển sang ${nextPt.name}`);
         resetRoundFormFields(nextPt.id);
+        window.scrollTo({ top: 0, behavior: "smooth" });
         $("roundSysInput").focus();
         return;
       }
-      closeModal("roundModal");
+      resetRoundFormFields(pt.id);
       showToast(`Đã lưu y lệnh ${pt.name} (đã hết danh sách bệnh nhân).`);
       return;
     }
 
-    closeModal("roundModal");
-    showToast(isEdit ? `Đã cập nhật y lệnh đi buồng cho ${pt.name}.` : `Đã lưu phiếu đi buồng cho ${pt.name}.`);
+    const retView = isEdit ? state.roundReturnView : "";
+    state.roundReturnView = "";
+    $("roundEditIdInput").value = "";
+    $("roundModalTitle").textContent = "Phiếu Đi Buồng và Ghi Y Lệnh";
+    $("btnSaveRound").textContent = "Lưu phiếu đi buồng";
+    $("btnRoundCancelOrReset").textContent = "Làm mới";
+    $("btnSaveRoundAndNext").classList.remove("hidden");
+    resetRoundFormFields(pt.id);
+    if (retView && retView !== "round-entry") {
+      switchView(retView);
+    }
+    const vitalSyncTag =
+      !isEdit && vitalSyncAction === "updated"
+        ? " (đã cập nhật đè DHST cùng giờ)"
+        : !isEdit && vitalSyncAction === "merged"
+        ? " (đã gộp bổ sung DHST cùng giờ)"
+        : !isEdit && vitalSyncAction === "skipped"
+        ? " (DHST trùng đã tự bỏ qua)"
+        : "";
+    showToast(
+      isEdit
+        ? `Đã cập nhật y lệnh đi buồng cho ${pt.name}.`
+        : `Đã lưu phiếu đi buồng cho ${pt.name}${vitalSyncTag}.`
+    );
   }
 
   // VIEW 4: DAILY HANDOVER & TASKS
@@ -3635,15 +3737,39 @@
     const ext = formatVitalsExtraInline({ rr, spo2, temp });
     const mapStr = res.bpClass && res.bpClass.map ? ` · MAP ${res.bpClass.map}` : "";
     const summary = `${sys}/${dia} mmHg${mapStr} · Mạch ${hr} l/p${ext ? ` · ${ext}` : ""}`;
-    const pt = getPatientById($("vitalsPatientSelect").value);
+    const pid = $("vitalsPatientSelect").value;
+    const pt = getPatientById(pid);
     const bpTarget = S.getPatientBpTargetVnha2026(pt, state.db.scoreLogs);
     const bpTag = res.bpClass ? res.bpClass.label : res.label;
     const severeHint = res.bpClass && res.bpClass.code === "severe" ? " — Kiểm tra TTCQĐ cấp (THA cấp cứu vs THA nặng)" : "";
+
+    let dupHint = "";
+    const editVitalId = $("vitalsEditIdInput").value;
+    if (!editVitalId && pid) {
+      const conf = S.inspectVitalConflict(state.db.vitals, {
+        patientId: pid,
+        date: $("vitalsDateInput").value || S.formatDateISO(new Date()),
+        time: $("vitalsTimeInput").value || S.formatTimeHM(new Date()),
+        sys,
+        dia,
+        hr,
+        rr: rr !== "" ? Number(rr) : null,
+        spo2: spo2 !== "" ? Number(spo2) : null,
+        temp: temp !== "" ? Number(temp) : null,
+        note: $("vitalsNoteInput").value.trim(),
+      });
+      if (conf.status === "duplicate" && conf.existing) {
+        dupHint = ` · Trùng lần đo lúc ${conf.existing.time} — lưu sẽ tự bỏ qua`;
+      } else if (conf.status === "update" && conf.existing) {
+        dupHint = ` · Đã có lúc ${conf.existing.time} (${conf.existing.sys}/${conf.existing.dia} · M ${conf.existing.hr}) — lưu sẽ tự cập nhật đè`;
+      }
+    }
+
     box.className = `live-alert ${res.severity}`;
     box.textContent =
       res.severity === "normal"
-        ? `${bpTag} (${summary}) · Mục tiêu VNHA 2026 (${bpTarget.contextTag}): ${bpTarget.targetShort}`
-        : `Cảnh báo: ${res.label} (${summary})${severeHint} · Mục tiêu (${bpTarget.contextTag}): ${bpTarget.targetShort}`;
+        ? `${bpTag} (${summary}) · Mục tiêu VNHA 2026 (${bpTarget.contextTag}): ${bpTarget.targetShort}${dupHint}`
+        : `Cảnh báo: ${res.label} (${summary})${severeHint} · Mục tiêu (${bpTarget.contextTag}): ${bpTarget.targetShort}${dupHint}`;
     box.classList.remove("hidden");
   }
 
@@ -4402,22 +4528,32 @@
     let vitalCount = 0;
     let glCount = 0;
     let dupCount = 0;
+    let updateCount = 0;
     let unmatchedCount = 0;
     let selectedValid = 0;
 
     body.innerHTML = recs
       .map((rec) => {
+        const status = rec.dupStatus || (rec.isDuplicate ? "duplicate" : "new");
         if (rec.kind === "vital") vitalCount++;
         else glCount++;
-        if (rec.isDuplicate) dupCount++;
+        if (status === "duplicate") dupCount++;
+        if (status === "update") updateCount++;
         if (!rec.patientId) unmatchedCount++;
         if (rec.selected && rec.patientId) selectedValid++;
 
         const rowCls = !rec.patientId
           ? "word-imp-row-unmatched"
-          : rec.isDuplicate
+          : status === "duplicate"
           ? "word-imp-row-dup"
           : "";
+
+        const statusBadge =
+          status === "duplicate"
+            ? `<span class="badge badge-neutral" title="${esc(rec.conflictNote || "Trùng dữ liệu đã có")}">Trùng</span>`
+            : status === "update"
+            ? `<span class="badge badge-warning" title="${esc(rec.conflictNote || "Cùng mốc giờ — sẽ tự cập nhật đè")}">Cập nhật</span>`
+            : "";
 
         const ptOpts =
           `<option value="">— Chọn bệnh nhân —</option>` +
@@ -4435,8 +4571,9 @@
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <strong>${d.sys}/${d.dia}</strong> · M ${d.hr}${rec.hrMissing ? ` <span class="muted">(mặc định)</span>` : ""}${ext ? ` · ${esc(ext)}` : ""}
               ${severityBadgeHtml(ev)}
-              ${rec.isDuplicate ? `<span class="badge badge-neutral">Trùng</span>` : ""}
-            </div>`;
+              ${statusBadge}
+            </div>
+            ${status === "update" && rec.conflictNote ? `<div class="muted" style="font-size:11px;margin-top:2px;">${esc(rec.conflictNote)}</div>` : ""}`;
           extraHtml = esc(d.note || "—");
         } else {
           const d = rec.data;
@@ -4445,8 +4582,9 @@
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <strong>${d.value} mmol/L</strong>
               ${severityBadgeHtml(ev)}
-              ${rec.isDuplicate ? `<span class="badge badge-neutral">Trùng</span>` : ""}
-            </div>`;
+              ${statusBadge}
+            </div>
+            ${status === "update" && rec.conflictNote ? `<div class="muted" style="font-size:11px;margin-top:2px;">${esc(rec.conflictNote)}</div>` : ""}`;
           const notePart = d.note ? `<div class="muted" style="margin-top:2px;">${esc(d.note)}</div>` : "";
           extraHtml = `${txBadgeHtml(d)}${notePart}`;
         }
@@ -4475,6 +4613,7 @@
     const parts = [];
     if (vitalCount) parts.push(`${vitalCount} DHST`);
     if (glCount) parts.push(`${glCount} Đường máu`);
+    if (updateCount) parts.push(`${updateCount} cập nhật đè`);
     if (unmatchedCount) parts.push(`${unmatchedCount} chưa khớp BN`);
     if (dupCount) parts.push(`${dupCount} trùng (đã bỏ chọn)`);
     $("wordImportSummary").textContent = `Quét được ${recs.length} dòng (${parts.join(" · ")}) · Đang chọn: ${selectedValid}`;
@@ -4488,20 +4627,18 @@
     const recs = (state.wordImport.records || []).filter((r) => r.selected && r.patientId);
     if (recs.length === 0) return;
 
-    const nowIso = new Date().toISOString();
-    let addedVitals = 0;
-    let addedGlucose = 0;
+    let insertedCount = 0;
+    let updatedCount = 0;
+    let skippedCount = 0;
     const touchedPatients = new Set();
 
     state.db.vitals = state.db.vitals || [];
     state.db.glucoseLogs = state.db.glucoseLogs || [];
 
     for (const rec of recs) {
-      touchedPatients.add(rec.patientId);
       if (rec.kind === "vital") {
         const d = rec.data;
-        state.db.vitals.push({
-          id: S.generateId("v"),
+        const res = S.upsertVitalInDb(state.db, {
           patientId: rec.patientId,
           date: d.date,
           time: d.time,
@@ -4513,16 +4650,22 @@
           spo2: d.spo2,
           temp: d.temp,
           note: d.note || "",
-          createdAt: nowIso,
         });
-        if (S.evaluateVitals(d.sys, d.dia, d.hr, d.rr, d.spo2, d.temp).isAbnormal) {
+        if (res.action === "inserted") {
+          insertedCount++;
+          touchedPatients.add(rec.patientId);
+        } else if (res.action === "updated" || res.action === "merged") {
+          updatedCount++;
+          touchedPatients.add(rec.patientId);
+        } else {
+          skippedCount++;
+        }
+        if (res.action !== "skipped" && S.evaluateVitals(d.sys, d.dia, d.hr, d.rr, d.spo2, d.temp).isAbnormal) {
           clearPriorityDismissalToday(rec.patientId);
         }
-        addedVitals++;
       } else {
         const d = rec.data;
-        state.db.glucoseLogs.push({
-          id: S.generateId("g"),
+        const res = S.upsertGlucoseInDb(state.db, {
           patientId: rec.patientId,
           date: d.date,
           time: d.time,
@@ -4532,12 +4675,19 @@
           treatmentType: d.treatmentType || "none",
           treatmentDetail: d.treatmentDetail || "",
           note: d.note || "",
-          createdAt: nowIso,
         });
-        if (S.evaluateGlucose(d.value, "mmol/L").isAbnormal) {
+        if (res.action === "inserted") {
+          insertedCount++;
+          touchedPatients.add(rec.patientId);
+        } else if (res.action === "updated" || res.action === "merged") {
+          updatedCount++;
+          touchedPatients.add(rec.patientId);
+        } else {
+          skippedCount++;
+        }
+        if (res.action !== "skipped" && S.evaluateGlucose(d.value, "mmol/L").isAbnormal) {
           clearPriorityDismissalToday(rec.patientId);
         }
-        addedGlucose++;
       }
     }
 
@@ -4547,9 +4697,10 @@
     renderAll();
 
     const msgParts = [];
-    if (addedVitals) msgParts.push(`${addedVitals} DHST`);
-    if (addedGlucose) msgParts.push(`${addedGlucose} Đường máu`);
-    showToast(`Đã nhập ${msgParts.join(" và ")} cho ${touchedPatients.size} bệnh nhân.`);
+    if (insertedCount) msgParts.push(`${insertedCount} thêm mới`);
+    if (updatedCount) msgParts.push(`${updatedCount} cập nhật/gộp`);
+    if (skippedCount) msgParts.push(`${skippedCount} bỏ qua trùng`);
+    showToast(`Kết quả nhập Word: ${msgParts.join(" · ")}${touchedPatients.size ? ` (${touchedPatients.size} BN)` : ""}.`);
   }
 
   function openExportVitalsModal(defaultDate) {
@@ -5263,8 +5414,9 @@
     $("btnClearSampleData").addEventListener("click", () => {
       if (confirm("Xóa 3 bệnh nhân mẫu để bắt đầu nhập dữ liệu bệnh nhân thật của bạn?")) {
         state.db = S.createEmptyDatabase();
+        state.roundFormInitialized = false;
         saveDb();
-        switchView("dashboard");
+        switchView("round-entry");
         showToast("Đã xóa dữ liệu mẫu. Bạn có thể thêm bệnh nhân thật ngay bây giờ.");
       }
     });
@@ -5524,15 +5676,31 @@
         const rec = state.wordImport.records.find((r) => r.id === sel.dataset.wiPt);
         if (rec) {
           rec.patientId = sel.value;
-          rec.selected = Boolean(sel.value);
-          rec.isDuplicate = false;
+          if (!rec.patientId) {
+            rec.dupStatus = "new";
+            rec.isDuplicate = false;
+            rec.conflictNote = "";
+            rec.selected = false;
+          } else if (rec.kind === "vital") {
+            const conf = S.inspectVitalConflict(state.db.vitals, Object.assign({ patientId: rec.patientId }, rec.data));
+            rec.dupStatus = conf.status;
+            rec.isDuplicate = conf.status === "duplicate";
+            rec.conflictNote = conf.existing ? `Đã có lúc ${conf.existing.time || ""}: ${conf.existing.sys}/${conf.existing.dia} · M ${conf.existing.hr}` : "";
+            rec.selected = conf.status !== "duplicate";
+          } else {
+            const conf = S.inspectGlucoseConflict(state.db.glucoseLogs, Object.assign({ patientId: rec.patientId }, rec.data));
+            rec.dupStatus = conf.status;
+            rec.isDuplicate = conf.status === "duplicate";
+            rec.conflictNote = conf.existing ? `Đã có lúc ${conf.existing.time || ""}: ${S.toMmolL(conf.existing.value, conf.existing.unit)} mmol/L` : "";
+            rec.selected = conf.status !== "duplicate";
+          }
           renderWordImportPreview();
         }
       }
     });
     $("btnWordImportSelectAll").addEventListener("click", () => {
       for (const r of state.wordImport.records) {
-        if (r.patientId) r.selected = true;
+        if (r.patientId && r.dupStatus !== "duplicate" && !r.isDuplicate) r.selected = true;
       }
       renderWordImportPreview();
     });
@@ -5629,7 +5797,7 @@
     $("btnPrintRounds").addEventListener("click", printRoundsSheet);
     $("btnExportRoundsCsv").addEventListener("click", exportRoundsCsv);
 
-    // Rounding Modal bindings
+    // Embedded Rounding Entry bindings
     $("roundPatientSelect").addEventListener("change", refreshRoundPatientContext);
     $("roundHistorySwitchSelect").addEventListener("change", (e) => {
       const targetId = e.target.value;
@@ -5642,9 +5810,25 @@
     $("btnRoundSwitchNew").addEventListener("click", () => {
       openRoundModal($("roundPatientSelect").value);
     });
+    $("btnRoundCancelOrReset").addEventListener("click", () => {
+      const isEditing = Boolean($("roundEditIdInput").value.trim());
+      const retView = state.roundReturnView;
+      state.roundReturnView = "";
+      $("roundEditIdInput").value = "";
+      $("roundModalTitle").textContent = "Phiếu Đi Buồng và Ghi Y Lệnh";
+      $("btnSaveRound").textContent = "Lưu phiếu đi buồng";
+      $("btnRoundCancelOrReset").textContent = "Làm mới";
+      $("btnSaveRoundAndNext").classList.remove("hidden");
+      resetRoundFormFields($("roundPatientSelect").value);
+      if (isEditing && retView && retView !== "round-entry") {
+        switchView(retView);
+      } else {
+        showToast(isEditing ? "Đã hủy chỉnh sửa." : "Đã làm mới phiếu đi buồng.");
+      }
+    });
     $("btnRoundAddMedRow").addEventListener("click", () => addRoundAddedMedRow());
     $("btnRoundAddRemoveRow").addEventListener("click", () => addRoundRemovedMedRow());
-    $("roundModal").addEventListener("click", (e) => {
+    $("roundForm").addEventListener("click", (e) => {
       const remBtn = e.target.closest("[data-remove-round-row]");
       if (remBtn) {
         const row = remBtn.closest(".round-med-row, .round-remove-row");
@@ -5656,7 +5840,7 @@
         remDate.remove();
       }
     });
-    $("roundModal").addEventListener("change", (e) => {
+    $("roundForm").addEventListener("change", (e) => {
       const extraDate = e.target.closest(".round-extra-date-input");
       if (!extraDate || !extraDate.value) return;
       const iso = extraDate.value;
@@ -5799,8 +5983,9 @@
           }
           state.db = S.normalizeDatabase(parsed);
           state.db.meta.isSampleData = false;
+          state.roundFormInitialized = false;
           saveDb();
-          switchView("dashboard");
+          switchView("round-entry");
           showToast("Khôi phục dữ liệu thành công!");
         } catch (err) {
           alert("Không thể đọc file JSON: " + err.message);
@@ -5814,16 +5999,18 @@
     $("btnLoadSampleData").addEventListener("click", () => {
       if (!confirm("Nạp lại 3 bệnh nhân mẫu để thử nghiệm? Dữ liệu hiện tại sẽ bị thay thế.")) return;
       state.db = S.createSampleDatabase();
+      state.roundFormInitialized = false;
       saveDb();
-      switchView("dashboard");
+      switchView("round-entry");
       showToast("Đã nạp dữ liệu mẫu.");
     });
 
     $("btnResetAllData").addEventListener("click", () => {
       if (!confirm("Xóa TOÀN BỘ bệnh nhân, sinh hiệu, đường huyết, dinh dưỡng, thuốc và bàn giao trên trình duyệt này?")) return;
       state.db = S.createEmptyDatabase();
+      state.roundFormInitialized = false;
       saveDb();
-      switchView("dashboard");
+      switchView("round-entry");
       showToast("Đã xóa toàn bộ dữ liệu.");
     });
 
@@ -5851,7 +6038,8 @@
       hideAuthGate();
       updateStorageIndicator(false);
       await syncWithCloudNow(true);
-      switchView("dashboard");
+      state.roundFormInitialized = false;
+      switchView("round-entry");
       showToast(`Chào mừng ${res.session.user.email}! Dữ liệu đã sẵn sàng.`);
     });
 
@@ -5955,12 +6143,14 @@
     });
 
     // 2. Vitals form
-    ["vitalsSysInput", "vitalsDiaInput", "vitalsHrInput", "vitalsRrInput", "vitalsSpo2Input", "vitalsTempInput"].forEach((id) => {
+    ["vitalsSysInput", "vitalsDiaInput", "vitalsHrInput", "vitalsRrInput", "vitalsSpo2Input", "vitalsTempInput", "vitalsDateInput", "vitalsTimeInput"].forEach((id) => {
       $(id).addEventListener("input", updateVitalsLiveAlert);
+      $(id).addEventListener("change", updateVitalsLiveAlert);
     });
     $("vitalsPatientSelect").addEventListener("change", updateVitalsLiveAlert);
-    ["roundSysInput", "roundDiaInput", "roundHrInput", "roundRrInput", "roundSpo2Input", "roundTempInput"].forEach((id) => {
+    ["roundSysInput", "roundDiaInput", "roundHrInput", "roundRrInput", "roundSpo2Input", "roundTempInput", "roundDateInput", "roundTimeInput"].forEach((id) => {
       $(id).addEventListener("input", updateRoundVitalsLiveAlert);
+      $(id).addEventListener("change", updateRoundVitalsLiveAlert);
     });
     $("roundPatientSelect").addEventListener("change", updateRoundVitalsLiveAlert);
     $("vitalsTimeInput").addEventListener("change", (e) => {
@@ -5987,6 +6177,7 @@
         note: $("vitalsNoteInput").value.trim(),
       };
       const nowIso = new Date().toISOString();
+      let toastMsg = "";
       if (editVitalId) {
         const existing = (state.db.vitals || []).find((v) => v.id === editVitalId);
         if (existing) {
@@ -6006,20 +6197,28 @@
             }
           }
         }
+        const ext = formatVitalsExtraInline(fields);
+        toastMsg = `Đã cập nhật sinh hiệu: HA ${fields.sys}/${fields.dia} · Mạch ${fields.hr}${ext ? ` · ${ext}` : ""}.`;
       } else {
-        state.db.vitals.push(Object.assign({ id: S.generateId("vt"), createdAt: nowIso, updatedAt: nowIso }, fields));
+        const upsertRes = S.upsertVitalInDb(state.db, fields);
+        const ext = formatVitalsExtraInline(fields);
+        const tDisp = S.normalizeTimeHM(fields.time);
+        if (upsertRes.action === "skipped") {
+          toastMsg = `Chỉ số trùng với lần đo lúc ${upsertRes.record.time || tDisp} — đã tự bỏ qua không tạo trùng.`;
+        } else if (upsertRes.action === "updated") {
+          toastMsg = `Đã tự cập nhật đè mốc ${tDisp} (cũ ${upsertRes.prevSummary} → mới ${fields.sys}/${fields.dia} · M ${fields.hr}).`;
+        } else if (upsertRes.action === "merged") {
+          toastMsg = `Đã gộp bổ sung thông số vào mốc ${upsertRes.record.time || tDisp} (không tạo trùng).`;
+        } else {
+          toastMsg = `Đã lưu sinh hiệu: HA ${fields.sys}/${fields.dia} · Mạch ${fields.hr}${ext ? ` · ${ext}` : ""}.`;
+        }
       }
       const vEval = S.evaluateVitals(fields.sys, fields.dia, fields.hr, fields.rr, fields.spo2, fields.temp);
       if (vEval && vEval.isAbnormal) clearPriorityDismissalToday(fields.patientId);
       state.db.meta.isSampleData = false;
       saveDb();
       closeModal("vitalsModal");
-      const ext = formatVitalsExtraInline(fields);
-      showToast(
-        editVitalId
-          ? `Đã cập nhật sinh hiệu: HA ${fields.sys}/${fields.dia} · Mạch ${fields.hr}${ext ? ` · ${ext}` : ""}.`
-          : `Đã lưu sinh hiệu: HA ${fields.sys}/${fields.dia} · Mạch ${fields.hr}${ext ? ` · ${ext}` : ""}.`
-      );
+      showToast(toastMsg);
       renderAll();
     });
 
@@ -6055,19 +6254,31 @@
       };
       state.db.glucoseLogs = state.db.glucoseLogs || [];
       const nowIso = new Date().toISOString();
+      const ev = S.evaluateGlucose(fields.value, fields.unit);
+      let glToastMsg = "";
       if (editGlId) {
         const existing = state.db.glucoseLogs.find((g) => g.id === editGlId);
         if (existing) Object.assign(existing, fields, { updatedAt: nowIso });
+        glToastMsg = `Đã cập nhật đường huyết ${ev.mmol} mmol/L (${fields.slot}).`;
       } else {
-        state.db.glucoseLogs.push(Object.assign({ id: S.generateId("gl"), createdAt: nowIso, updatedAt: nowIso }, fields));
+        const upsertRes = S.upsertGlucoseInDb(state.db, Object.assign({}, fields, { explicitTx: true }));
+        const tDisp = S.normalizeTimeHM(fields.time);
+        if (upsertRes.action === "skipped") {
+          glToastMsg = `Đường huyết ${ev.mmol} mmol/L trùng mốc ${upsertRes.record.time || tDisp} — đã tự bỏ qua.`;
+        } else if (upsertRes.action === "updated") {
+          glToastMsg = `Đã tự cập nhật đè ĐM lúc ${tDisp} (cũ ${upsertRes.prevSummary} → mới ${ev.mmol} mmol/L).`;
+        } else if (upsertRes.action === "merged") {
+          glToastMsg = `Đã gộp bổ sung xử trí/ghi chú ĐM lúc ${upsertRes.record.time || tDisp} (không tạo trùng).`;
+        } else {
+          glToastMsg = `Đã lưu đường huyết ${ev.mmol} mmol/L (${fields.slot}).`;
+        }
       }
       const glEval = S.evaluateGlucose(fields.value, fields.unit);
       if (glEval && glEval.isAbnormal) clearPriorityDismissalToday(fields.patientId);
       state.db.meta.isSampleData = false;
       saveDb();
       closeModal("glucoseModal");
-      const ev = S.evaluateGlucose(fields.value, fields.unit);
-      showToast(editGlId ? `Đã cập nhật đường huyết ${ev.mmol} mmol/L (${fields.slot}).` : `Đã lưu đường huyết ${ev.mmol} mmol/L (${fields.slot}).`);
+      showToast(glToastMsg);
       renderAll();
     });
 
@@ -6592,13 +6803,15 @@
       hideAuthGate();
       updateStorageIndicator(false);
       await syncWithCloudNow(true);
-      switchView("dashboard");
+      state.roundFormInitialized = false;
+      switchView("round-entry");
       return;
     }
 
     hideAuthGate();
     updateStorageIndicator(false);
-    switchView("dashboard");
+    state.roundFormInitialized = false;
+    switchView("round-entry");
   }
 
   document.addEventListener("DOMContentLoaded", init);

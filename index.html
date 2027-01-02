@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="styles.css?v=32" />
+  <link rel="stylesheet" href="styles.css?v=33" />
 </head>
 <body>
   <!-- AUTH LOGIN GATE (Shown automatically when Supabase Cloud is configured and user is not logged in) -->
@@ -70,7 +70,13 @@
       </div>
 
       <nav class="nav-menu" aria-label="Điều hướng chính">
-        <button class="nav-item active" data-view="dashboard" title="Tổng quan hôm nay">
+        <button class="nav-item active" data-view="round-entry" title="Đi buồng">
+          <span class="nav-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+          </span>
+          <span class="nav-label">Đi buồng</span>
+        </button>
+        <button class="nav-item" data-view="dashboard" title="Tổng quan hôm nay">
           <span class="nav-icon" aria-hidden="true">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
           </span>
@@ -138,7 +144,7 @@
         <div class="topbar-left">
           <button class="icon-btn mobile-only" id="btnOpenSidebar" title="Mở menu" aria-label="Mở menu">☰</button>
           <div>
-            <h1 class="page-title" id="pageTitle">Tổng quan hôm nay</h1>
+            <h1 class="page-title" id="pageTitle">Đi buồng</h1>
             <p class="page-subtitle live-clock" id="pageSubtitle"></p>
           </div>
         </div>
@@ -150,8 +156,184 @@
       </header>
 
       <main class="main-content" id="mainContent">
+        <!-- VIEW 0 (PRIMARY HOME): DAILY ROUNDING ENTRY (7-Section Clinical Round) -->
+        <section class="view active" id="view-round-entry">
+          <div class="card dash-panel panel-rounds round-entry-card">
+            <div class="card-header dash-panel-header">
+              <h2 class="card-title" id="roundModalTitle">Phiếu Đi Buồng và Ghi Y Lệnh</h2>
+              <div class="btn-group">
+                <button type="button" class="btn btn-xs btn-secondary" data-goto="patients">Danh sách BN →</button>
+                <button type="button" class="btn btn-xs btn-primary" data-goto="rounds">Sổ Y lệnh →</button>
+              </div>
+            </div>
+            <form id="roundForm">
+              <input type="hidden" id="roundEditIdInput" value="" />
+              <div class="card-body round-entry-body">
+                <!-- Patient & Time Header -->
+                <div class="round-top-bar">
+                  <div class="form-group" style="flex:2;min-width:220px;">
+                    <label for="roundPatientSelect">Chọn bệnh nhân *</label>
+                    <select id="roundPatientSelect" required></select>
+                  </div>
+                  <div class="form-group" style="width:155px;">
+                    <label for="roundDateInput">Ngày đi buồng *</label>
+                    <input type="date" id="roundDateInput" required />
+                  </div>
+                  <div class="form-group" style="width:110px;">
+                    <label for="roundTimeInput">Giờ</label>
+                    <input type="time" id="roundTimeInput" />
+                  </div>
+                </div>
+                <div id="roundPatientSummaryStrip" class="round-patient-strip"></div>
+                <div id="roundHistorySwitchBar" class="round-history-switch hidden">
+                  <label for="roundHistorySwitchSelect"><strong>Sửa lượt đi buồng trước đây:</strong></label>
+                  <select id="roundHistorySwitchSelect"></select>
+                  <button type="button" class="btn btn-xs btn-outline hidden" id="btnRoundSwitchNew">+ Tạo lượt mới</button>
+                </div>
+
+                <!-- 1. DHST -->
+                <div class="round-section">
+                  <div class="round-section-title">1. Dấu hiệu sinh tồn (DHST)</div>
+                  <div class="round-vitals-grid">
+                    <div class="form-group">
+                      <label for="roundSysInput">HA Tâm thu</label>
+                      <input type="number" id="roundSysInput" min="40" max="300" placeholder="mmHg" />
+                    </div>
+                    <div class="form-group">
+                      <label for="roundDiaInput">HA Tâm trương</label>
+                      <input type="number" id="roundDiaInput" min="20" max="200" placeholder="mmHg" />
+                    </div>
+                    <div class="form-group">
+                      <label for="roundHrInput">Mạch</label>
+                      <input type="number" id="roundHrInput" min="25" max="250" placeholder="l/p" />
+                    </div>
+                    <div class="form-group">
+                      <label for="roundRrInput">Nhịp thở</label>
+                      <input type="number" id="roundRrInput" min="5" max="70" placeholder="l/p" />
+                    </div>
+                    <div class="form-group">
+                      <label for="roundSpo2Input">SpO2</label>
+                      <input type="number" id="roundSpo2Input" min="50" max="100" placeholder="%" />
+                    </div>
+                    <div class="form-group">
+                      <label for="roundTempInput">Nhiệt độ</label>
+                      <input type="number" id="roundTempInput" step="0.1" min="32" max="43" placeholder="°C" />
+                    </div>
+                  </div>
+                  <div id="roundVitalsLiveAlert" class="live-alert hidden" style="margin-top:8px;"></div>
+                  <div class="form-group" style="margin-top:8px;">
+                    <input type="text" id="roundVitalsNoteInput" placeholder="Diễn biến lâm sàng / Triệu chứng hôm nay (VD: Bệnh nhân tỉnh, đỡ đau đầu, phổi không ran...)" />
+                  </div>
+                </div>
+
+                <!-- 2. Thêm chẩn đoán & 7. Kế hoạch ra viện -->
+                <div class="round-entry-two-col">
+                  <div class="round-section">
+                    <div class="round-section-title">2. Thêm chẩn đoán</div>
+                    <div class="round-diag-row">
+                      <select id="roundDiagTarget" style="width:165px;flex-shrink:0;">
+                        <option value="secondary">Bổ sung CĐ phụ</option>
+                        <option value="primary">Cập nhật CĐ chính</option>
+                      </select>
+                      <input type="text" id="roundDiagInput" placeholder="Nhập chẩn đoán bổ sung / mới phát hiện..." />
+                    </div>
+                  </div>
+
+                  <div class="round-section">
+                    <div class="round-section-head">
+                      <div class="round-section-title">7. Kế hoạch ra viện</div>
+                      <button type="button" class="btn btn-xs btn-danger-outline hidden" id="btnClearCurrentDischargePlan">Xóa kế hoạch ra viện cũ</button>
+                    </div>
+                    <div id="roundCurrentDischargeHint" class="muted hidden" style="margin-bottom:6px;"></div>
+                    <label class="checkbox-inline" style="margin-bottom:6px;">
+                      <input type="checkbox" id="roundDischargeCheck" />
+                      <strong>Có kế hoạch ra viện (chỉ định ngày dự kiến)</strong>
+                    </label>
+                    <div id="roundDischargeDetails" class="form-row-2 hidden">
+                      <div class="form-group">
+                        <label for="roundDischargeDateInput">Ngày dự kiến ra viện</label>
+                        <input type="date" id="roundDischargeDateInput" />
+                      </div>
+                      <div class="form-group">
+                        <label for="roundDischargeNoteInput">Ghi chú ra viện</label>
+                        <input type="text" id="roundDischargeNoteInput" placeholder="Làm giấy ra viện, đơn ngoại trú..." />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 3. Thêm thuốc -->
+                <div class="round-section">
+                  <div class="round-section-head">
+                    <div class="round-section-title">3. Thêm thuốc</div>
+                    <button type="button" class="btn btn-xs btn-secondary" id="btnRoundAddMedRow">+ Thêm thuốc</button>
+                  </div>
+                  <div id="roundAddedMedsRows" class="round-dynamic-list"></div>
+                </div>
+
+                <!-- 4. Thu hồi -->
+                <div class="round-section">
+                  <div class="round-section-head">
+                    <div class="round-section-title">4. Thu hồi</div>
+                    <button type="button" class="btn btn-xs btn-warning" id="btnRoundAddRemoveRow">− Thu hồi</button>
+                  </div>
+                  <div id="roundRemovedMedsRows" class="round-dynamic-list"></div>
+                </div>
+
+                <!-- 5. XN - CLS & 6. Hội chẩn -->
+                <div class="round-entry-two-col">
+                  <div class="round-section">
+                    <div class="round-section-head">
+                      <div class="round-section-title">5. Thêm Xét nghiệm - CLS</div>
+                      <div class="inline-date-field">
+                        <label for="roundLabsDateInput">Ngày:</label>
+                        <input type="date" id="roundLabsDateInput" />
+                      </div>
+                    </div>
+                    <div class="chip-group" id="roundLabChips" style="margin-bottom:8px;">
+                      <button type="button" class="chip" data-lab-chip="CTM">CTM</button>
+                      <button type="button" class="chip" data-lab-chip="SHM">SHM</button>
+                      <button type="button" class="chip" data-lab-chip="Nước tiểu">Nước tiểu</button>
+                      <button type="button" class="chip" data-lab-chip="Vi sinh">Vi sinh</button>
+                      <button type="button" class="chip" data-lab-chip="Test ĐMMM">Test ĐMMM</button>
+                      <button type="button" class="chip" data-lab-chip="ECG">ECG</button>
+                      <button type="button" class="chip" data-lab-chip="Xquang">Xquang</button>
+                      <button type="button" class="chip" data-lab-chip="Siêu âm">Siêu âm</button>
+                      <button type="button" class="chip" data-lab-chip="CLVT">CLVT</button>
+                      <button type="button" class="chip" data-lab-chip="MRI">MRI</button>
+                    </div>
+                    <textarea id="roundLabsInput" rows="2" placeholder="Nhập các xét nghiệm / Cận lâm sàng cần chỉ định thêm..."></textarea>
+                  </div>
+
+                  <div class="round-section">
+                    <div class="round-section-title">6. Hội chẩn</div>
+                    <div class="chip-group" id="roundConsultChips" style="margin-bottom:8px;">
+                      <button type="button" class="chip" data-consult-chip="Hội chẩn Tim mạch">Tim mạch</button>
+                      <button type="button" class="chip" data-consult-chip="Hội chẩn Hô hấp">Hô hấp</button>
+                      <button type="button" class="chip" data-consult-chip="Hội chẩn Truyền nhiễm">Truyền nhiễm</button>
+                      <button type="button" class="chip" data-consult-chip="Hội chẩn DỨ-MD">DỨ-MD</button>
+                      <button type="button" class="chip" data-consult-chip="Hội chẩn PHCN">PHCN</button>
+                      <button type="button" class="chip" data-consult-chip="Hội chẩn Ngoại">Ngoại</button>
+                      <button type="button" class="chip" data-consult-chip="Hội chẩn Nội tiết">Nội tiết</button>
+                      <button type="button" class="chip" data-consult-chip="Hội chẩn Thận">Thận</button>
+                      <button type="button" class="chip" data-consult-chip="Hội chẩn Tiêu hóa">Tiêu hóa</button>
+                      <button type="button" class="chip" data-consult-chip="Hội chẩn Tâm thần">Tâm thần</button>
+                    </div>
+                    <textarea id="roundConsultInput" rows="2" placeholder="Chuyên khoa hội chẩn &amp; nội dung cần hội chẩn..."></textarea>
+                  </div>
+                </div>
+              </div>
+              <div class="round-entry-footer round-modal-footer">
+                <button type="button" class="btn btn-outline" id="btnRoundCancelOrReset">Làm mới</button>
+                <button type="button" class="btn btn-secondary" id="btnSaveRoundAndNext"><span class="desktop-inline">Lưu &amp; Khám BN tiếp theo →</span><span class="mobile-inline">Lưu &amp; BN tiếp →</span></button>
+                <button type="submit" class="btn btn-primary" id="btnSaveRound">Lưu phiếu đi buồng</button>
+              </div>
+            </form>
+          </div>
+        </section>
+
         <!-- VIEW 1: DASHBOARD -->
-        <section class="view active" id="view-dashboard">
+        <section class="view" id="view-dashboard">
           <div class="sample-banner hidden" id="sampleDataBanner">
             <div>
               <strong>Dữ liệu mẫu đang bật:</strong> Bạn đang xem 3 bệnh nhân mẫu (có sẵn biểu đồ HA/nhịp tim, đường huyết 4 cữ/ngày, thay đổi thuốc &amp; nhắc đánh giá dinh dưỡng).
@@ -887,35 +1069,41 @@
 
     <!-- Mobile Bottom Navigation Bar (Android / Phone thumb-friendly) -->
     <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Điều hướng di động">
-      <button type="button" class="mbn-item active" data-view="dashboard">
+      <button type="button" class="mbn-item active" data-view="round-entry">
         <span class="mbn-icon-wrap">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
         </span>
-        <span>Tổng quan</span>
+        <span>Đi buồng</span>
       </button>
       <button type="button" class="mbn-item" data-view="patients">
         <span class="mbn-icon-wrap">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
         </span>
         <span>Bệnh nhân</span>
       </button>
       <button type="button" class="mbn-item" data-view="rounds">
         <span class="mbn-icon-wrap">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6"/><path d="M9 16h6"/></svg>
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6"/><path d="M9 16h6"/></svg>
           <span class="mbn-badge hidden" id="mbnRoundsBadge">0</span>
         </span>
-        <span>Đi buồng</span>
+        <span>Y lệnh</span>
+      </button>
+      <button type="button" class="mbn-item" data-view="dashboard">
+        <span class="mbn-icon-wrap">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+        </span>
+        <span>Tổng quan</span>
       </button>
       <button type="button" class="mbn-item" data-view="handover">
         <span class="mbn-icon-wrap">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
           <span class="mbn-badge hidden" id="mbnTaskBadge">0</span>
         </span>
         <span>Bàn giao</span>
       </button>
       <button type="button" class="mbn-item" data-view="scores">
         <span class="mbn-icon-wrap">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="10" x2="10" y2="10"/><line x1="14" y1="10" x2="16" y2="10"/><line x1="8" y1="14" x2="10" y2="14"/><line x1="14" y1="14" x2="16" y2="14"/><line x1="8" y1="18" x2="16" y2="18"/></svg>
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="10" x2="10" y2="10"/><line x1="14" y1="10" x2="16" y2="10"/><line x1="8" y1="14" x2="10" y2="14"/><line x1="14" y1="14" x2="16" y2="14"/><line x1="8" y1="18" x2="16" y2="18"/></svg>
         </span>
         <span>Thang điểm</span>
       </button>
@@ -1396,180 +1584,6 @@
     </div>
   </div>
 
-  <!-- 9. Daily Rounding Modal (7-Section Clinical Round Entry) -->
-  <div class="modal-backdrop hidden" id="roundModal">
-    <div class="modal modal-lg">
-      <div class="modal-header">
-        <div>
-          <h3 id="roundModalTitle">Phiếu Đi Buồng &amp; Ghi Y Lệnh</h3>
-          <p class="muted modal-header-sub">Chỉ cần điền những mục có phát sinh — tự động lưu vào hồ sơ bệnh nhân &amp; tổng hợp ra Sổ Y lệnh</p>
-        </div>
-        <button class="icon-btn" data-close-modal="roundModal">✕</button>
-      </div>
-      <form id="roundForm">
-        <input type="hidden" id="roundEditIdInput" value="" />
-        <div class="modal-body round-modal-body">
-          <!-- Patient & Time Header -->
-          <div class="round-top-bar">
-            <div class="form-group" style="flex:2;min-width:220px;">
-              <label for="roundPatientSelect">Chọn bệnh nhân *</label>
-              <select id="roundPatientSelect" required></select>
-            </div>
-            <div class="form-group" style="width:150px;">
-              <label for="roundDateInput">Ngày đi buồng *</label>
-              <input type="date" id="roundDateInput" required />
-            </div>
-            <div class="form-group" style="width:110px;">
-              <label for="roundTimeInput">Giờ</label>
-              <input type="time" id="roundTimeInput" />
-            </div>
-          </div>
-          <div id="roundPatientSummaryStrip" class="round-patient-strip"></div>
-          <div id="roundHistorySwitchBar" class="round-history-switch hidden">
-            <label for="roundHistorySwitchSelect"><strong>Sửa lượt đi buồng trước đây:</strong></label>
-            <select id="roundHistorySwitchSelect"></select>
-            <button type="button" class="btn btn-xs btn-outline hidden" id="btnRoundSwitchNew">+ Tạo lượt mới</button>
-          </div>
-
-          <!-- 1. DHST -->
-          <div class="round-section">
-            <div class="round-section-title">1. Dấu hiệu sinh tồn (DHST)</div>
-            <div class="round-vitals-grid">
-              <div class="form-group">
-                <label for="roundSysInput">HA Tâm thu</label>
-                <input type="number" id="roundSysInput" min="40" max="300" placeholder="mmHg" />
-              </div>
-              <div class="form-group">
-                <label for="roundDiaInput">HA Tâm trương</label>
-                <input type="number" id="roundDiaInput" min="20" max="200" placeholder="mmHg" />
-              </div>
-              <div class="form-group">
-                <label for="roundHrInput">Mạch</label>
-                <input type="number" id="roundHrInput" min="25" max="250" placeholder="l/p" />
-              </div>
-              <div class="form-group">
-                <label for="roundRrInput">Nhịp thở</label>
-                <input type="number" id="roundRrInput" min="5" max="70" placeholder="l/p" />
-              </div>
-              <div class="form-group">
-                <label for="roundSpo2Input">SpO2</label>
-                <input type="number" id="roundSpo2Input" min="50" max="100" placeholder="%" />
-              </div>
-              <div class="form-group">
-                <label for="roundTempInput">Nhiệt độ</label>
-                <input type="number" id="roundTempInput" step="0.1" min="32" max="43" placeholder="°C" />
-              </div>
-            </div>
-            <div id="roundVitalsLiveAlert" class="live-alert hidden" style="margin-top:8px;"></div>
-            <div class="form-group" style="margin-top:8px;">
-              <input type="text" id="roundVitalsNoteInput" placeholder="Diễn biến lâm sàng / Triệu chứng hôm nay (VD: Bệnh nhân tỉnh, đỡ đau đầu, phổi không ran...)" />
-            </div>
-          </div>
-
-          <!-- 2. Thêm chẩn đoán -->
-          <div class="round-section">
-            <div class="round-section-title">2. Thêm chẩn đoán</div>
-            <div class="round-diag-row">
-              <select id="roundDiagTarget" style="width:170px;flex-shrink:0;">
-                <option value="secondary">Bổ sung CĐ phụ</option>
-                <option value="primary">Cập nhật CĐ chính</option>
-              </select>
-              <input type="text" id="roundDiagInput" placeholder="Nhập chẩn đoán bổ sung / mới phát hiện (để trống nếu không đổi)..." />
-            </div>
-          </div>
-
-          <!-- 3. Thêm thuốc -->
-          <div class="round-section">
-            <div class="round-section-head">
-              <div class="round-section-title">3. Thêm thuốc</div>
-              <button type="button" class="btn btn-xs btn-secondary" id="btnRoundAddMedRow">+ Thêm thuốc</button>
-            </div>
-            <div id="roundAddedMedsRows" class="round-dynamic-list"></div>
-          </div>
-
-          <!-- 4. Thu hồi -->
-          <div class="round-section">
-            <div class="round-section-head">
-              <div class="round-section-title">4. Thu hồi</div>
-              <button type="button" class="btn btn-xs btn-warning" id="btnRoundAddRemoveRow">− Thu hồi</button>
-            </div>
-            <div id="roundRemovedMedsRows" class="round-dynamic-list"></div>
-          </div>
-
-          <!-- 5. Thêm Xét nghiệm - CLS -->
-          <div class="round-section">
-            <div class="round-section-head">
-              <div class="round-section-title">5. Thêm Xét nghiệm - CLS</div>
-              <div class="inline-date-field">
-                <label for="roundLabsDateInput">Ngày chỉ định:</label>
-                <input type="date" id="roundLabsDateInput" />
-              </div>
-            </div>
-            <div class="chip-group" id="roundLabChips" style="margin-bottom:8px;">
-              <button type="button" class="chip" data-lab-chip="CTM">CTM</button>
-              <button type="button" class="chip" data-lab-chip="SHM">SHM</button>
-              <button type="button" class="chip" data-lab-chip="Nước tiểu">Nước tiểu</button>
-              <button type="button" class="chip" data-lab-chip="Vi sinh">Vi sinh</button>
-              <button type="button" class="chip" data-lab-chip="Test ĐMMM">Test ĐMMM</button>
-              <button type="button" class="chip" data-lab-chip="ECG">ECG</button>
-              <button type="button" class="chip" data-lab-chip="Xquang">Xquang</button>
-              <button type="button" class="chip" data-lab-chip="Siêu âm">Siêu âm</button>
-              <button type="button" class="chip" data-lab-chip="CLVT">CLVT</button>
-              <button type="button" class="chip" data-lab-chip="MRI">MRI</button>
-            </div>
-            <textarea id="roundLabsInput" rows="2" placeholder="Nhập các xét nghiệm / Cận lâm sàng cần chỉ định thêm..."></textarea>
-          </div>
-
-          <!-- 6. Hội chẩn -->
-          <div class="round-section">
-            <div class="round-section-title">6. Hội chẩn</div>
-            <div class="chip-group" id="roundConsultChips" style="margin-bottom:8px;">
-              <button type="button" class="chip" data-consult-chip="Hội chẩn Tim mạch">Tim mạch</button>
-              <button type="button" class="chip" data-consult-chip="Hội chẩn Hô hấp">Hô hấp</button>
-              <button type="button" class="chip" data-consult-chip="Hội chẩn Truyền nhiễm">Truyền nhiễm</button>
-              <button type="button" class="chip" data-consult-chip="Hội chẩn DỨ-MD">DỨ-MD</button>
-              <button type="button" class="chip" data-consult-chip="Hội chẩn PHCN">PHCN</button>
-              <button type="button" class="chip" data-consult-chip="Hội chẩn Ngoại">Ngoại</button>
-              <button type="button" class="chip" data-consult-chip="Hội chẩn Nội tiết">Nội tiết</button>
-              <button type="button" class="chip" data-consult-chip="Hội chẩn Thận">Thận</button>
-              <button type="button" class="chip" data-consult-chip="Hội chẩn Tiêu hóa">Tiêu hóa</button>
-              <button type="button" class="chip" data-consult-chip="Hội chẩn Tâm thần">Tâm thần</button>
-            </div>
-            <textarea id="roundConsultInput" rows="2" placeholder="Chuyên khoa hội chẩn &amp; nội dung cần hội chẩn..."></textarea>
-          </div>
-
-          <!-- 7. Kế hoạch ra viện -->
-          <div class="round-section">
-            <div class="round-section-head">
-              <div class="round-section-title">7. Kế hoạch ra viện</div>
-              <button type="button" class="btn btn-xs btn-danger-outline hidden" id="btnClearCurrentDischargePlan">Xóa kế hoạch ra viện cũ</button>
-            </div>
-            <div id="roundCurrentDischargeHint" class="muted hidden" style="margin-bottom:8px;"></div>
-            <label class="checkbox-inline" style="margin-bottom:8px;">
-              <input type="checkbox" id="roundDischargeCheck" />
-              <strong>Có kế hoạch ra viện (chỉ định ngày dự kiến ra viện)</strong>
-            </label>
-            <div id="roundDischargeDetails" class="form-row-2 hidden">
-              <div class="form-group">
-                <label for="roundDischargeDateInput">Ngày dự kiến ra viện</label>
-                <input type="date" id="roundDischargeDateInput" />
-              </div>
-              <div class="form-group">
-                <label for="roundDischargeNoteInput">Ghi chú chuẩn bị ra viện</label>
-                <input type="text" id="roundDischargeNoteInput" placeholder="VD: Làm giấy ra viện, kê đơn ngoại trú, hẹn tái khám..." />
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="modal-footer round-modal-footer">
-          <button type="button" class="btn btn-outline" data-close-modal="roundModal">Hủy</button>
-          <button type="button" class="btn btn-secondary" id="btnSaveRoundAndNext"><span class="desktop-inline">Lưu &amp; Khám BN tiếp theo →</span><span class="mobile-inline">Lưu &amp; BN tiếp →</span></button>
-          <button type="submit" class="btn btn-primary" id="btnSaveRound">Lưu phiếu đi buồng</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
   <!-- 10. Export / Copy Vitals (DHST) Modal for Nursing Handover -->
   <div class="modal-backdrop hidden" id="exportVitalsModal">
     <div class="modal modal-lg">
@@ -1714,10 +1728,10 @@
   <div id="printSheetArea" class="print-only"></div>
 
   <script src="config.js"></script>
-  <script src="storage.js?v=28"></script>
+  <script src="storage.js?v=34"></script>
   <script src="charts.js?v=28"></script>
   <script src="scores.js?v=32"></script>
-  <script src="word-import.js?v=31"></script>
-  <script src="app.js?v=31"></script>
+  <script src="word-import.js?v=34"></script>
+  <script src="app.js?v=34"></script>
 </body>
 </html>
